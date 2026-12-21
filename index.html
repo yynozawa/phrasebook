@@ -206,6 +206,25 @@
     <input type="range" id="vol" min="0" max="1" step="0.05" value="1">
     <div class="row gap mt"><button class="btn primary" id="testVoice">▶ テスト再生</button></div>
     <div class="voice-info" id="voiceInfo"></div>
+
+    <div class="cloud-box">
+      <label class="lbl">ネイティブ音声（Google Cloud・無料枠内で利用）</label>
+      <label class="chk"><input type="checkbox" id="cloudOn"> 英語をネイティブ音声で読む</label>
+      <input id="cloudKey" class="input mt-s" type="password" autocomplete="off" spellcheck="false" placeholder="Google Cloud の API キーを貼り付け">
+      <select id="cloudVoice" class="input mt-s"></select>
+      <div class="hint mt-s" id="cloudStatus"></div>
+      <details class="how">
+        <summary>API キーの取り方</summary>
+        <ol>
+          <li><b>console.cloud.google.com</b> を開いてプロジェクトを作成します。請求先アカウント（カード）の登録が必要ですが、無料枠内なら請求はありません。</li>
+          <li>「API とサービス → ライブラリ」で <b>Cloud Text-to-Speech API</b> を有効にします。</li>
+          <li>「API とサービス → 認証情報 → 認証情報を作成 → API キー」でキーを作ります。</li>
+          <li>キーの編集画面で、<b>API の制限</b>を「Cloud Text-to-Speech API」だけに、<b>ウェブサイトの制限</b>をこのアプリの URL だけにします（他人に使われないように）。</li>
+          <li>キーをこの欄に貼り付け、声を選んで「テスト再生」を押します。</li>
+        </ol>
+        <p>このアプリは月 90 万文字（無料枠 100 万文字）で自動的にブラウザの音声に切り替えます。一度読んだ文は端末に保存されるので、何度聞いても文字数は増えません。念のため Google Cloud の「予算とアラート」で 1 円の予算アラートを設定しておくと安心です。</p>
+      </details>
+    </div>
   </div>
 </div>
 

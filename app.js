@@ -10,7 +10,7 @@ const INTERVALS = [0, 1, 3, 7, 14, 30, 60, 120]; // 箱ごとの復習間隔（�
 
 let db = load(STORE_KEY, { decks: [] });
 let settings = Object.assign(
-  { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true },
+  { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true, cloudOn: false, cloudKey: '', cloudVoice: '' },
   load(SETTINGS_KEY, {})
 );
 
@@ -83,6 +83,11 @@ function pickVoice(lang) {
 function updateVoiceInfo() {
   const box = $('#voiceInfo');
   if (!box) return;
+  if (cloudReady()) {
+    box.innerHTML = `<div>いま使われている英語の声：<b>${esc(settings.cloudVoice)}</b> ✅ ネイティブ音声（Google）</div>
+      <div class="hint">通信できないときや無料枠の上限に近いときは、自動でブラウザの音声に切り替わります。</div>`;
+    return;
+  }
   const v = pickVoice('en');
   const good = v && score(v) >= 6;
   const ua = navigator.userAgent;
@@ -97,8 +102,119 @@ function updateVoiceInfo() {
     <div class="hint">${good ? '★ の付いた声は自然な高品質音声です。' : 'もっと自然な声にするには：' + tip}</div>`;
 }
 
+/* ---------- ネイティブ音声（Google Cloud Text-to-Speech） ----------
+   ・APIキーはこの端末の localStorage にだけ保存
+   ・一度作った音声は IndexedDB に保存し、2回目以降は通信なし（＝無料）
+   ・速度は再生側で変えるので、同じ文は1回しか作らない
+   ・月の文字数が上限を超えそうならブラウザの音声に切り替え（無料枠 100万文字に余裕を持たせる） */
+const TTS_API = 'https://texttospeech.googleapis.com/v1';
+const FREE_CAP = 900000;
+const USAGE_KEY = 'phrasebook.ttsUsage.v1';
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+function ttsUsage() { const u = load(USAGE_KEY, {}); return u.month === thisMonth() ? u : { month: thisMonth(), chars: 0 }; }
+function addTtsUsage(n) { const u = ttsUsage(); u.chars += n; localStorage.setItem(USAGE_KEY, JSON.stringify(u)); }
+const cloudReady = () => !!(settings.cloudOn && settings.cloudKey && settings.cloudVoice);
+
+let idbP;
+function idb() {
+  return (idbP ||= new Promise((res, rej) => {
+    const r = indexedDB.open('phrasebook-tts', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('audio');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+}
+async function idbReq(mode, fn) {
+  const d = await idb();
+  return new Promise((res) => {
+    const q = fn(d.transaction('audio', mode).objectStore('audio'));
+    q.onsuccess = () => res(q.result); q.onerror = () => res(undefined);
+  });
+}
+const idbGet = (k) => idbReq('readonly', (s) => s.get(k)).catch(() => undefined);
+const idbPut = (k, v) => idbReq('readwrite', (s) => s.put(v, k)).catch(() => undefined);
+const idbCount = () => idbReq('readonly', (s) => s.count()).catch(() => 0);
+
+async function cloudAudio(text) {
+  const voice = settings.cloudVoice;
+  const cacheKey = voice + '|' + text;
+  const hit = await idbGet(cacheKey);
+  if (hit) return hit;
+  if (ttsUsage().chars + text.length > FREE_CAP) throw new Error('cap');
+  const r = await fetch(`${TTS_API}/text:synthesize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': settings.cloudKey },
+    body: JSON.stringify({
+      input: { text },
+      voice: { languageCode: voice.split('-').slice(0, 2).join('-'), name: voice },
+      audioConfig: { audioEncoding: 'MP3' },
+    }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+  addTtsUsage(text.length);
+  const blob = new Blob([Uint8Array.from(atob(j.audioContent), (c) => c.charCodeAt(0))], { type: 'audio/mpeg' });
+  idbPut(cacheKey, blob);
+  return blob;
+}
+
+const player = new Audio();
+let playerUrl = null, audioFin = null, playId = 0;
+function stopAudio() {
+  player.pause();
+  if (audioFin) { const f = audioFin; audioFin = null; f(); }
+}
+function playBlob(blob, rate) {
+  stopAudio();
+  const id = ++playId;
+  if (playerUrl) URL.revokeObjectURL(playerUrl);
+  playerUrl = URL.createObjectURL(blob);
+  return new Promise((resolve) => {
+    audioFin = resolve;
+    const fin = () => { if (id === playId && audioFin === resolve) { audioFin = null; resolve(); } };
+    player.onended = fin; player.onerror = fin;
+    player.src = playerUrl;
+    player.preservesPitch = true;
+    player.defaultPlaybackRate = player.playbackRate = rate;
+    player.volume = settings.volume;
+    player.play().catch(fin);
+  });
+}
+// iPhone では最初のタップで再生を許可しておく
+document.addEventListener('pointerdown', () => {
+  player.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+  player.play().catch(() => {});
+}, { once: true });
+
+let cloudFailAt = 0;
+function cloudFail(e) {
+  if (Date.now() - cloudFailAt < 60000) return;
+  cloudFailAt = Date.now();
+  toast(e.message === 'cap'
+    ? '今月の無料枠の上限に近いので、ブラウザの音声で読みます'
+    : 'ネイティブ音声を使えませんでした（' + e.message.slice(0, 60) + '）');
+}
+
+let speakId = 0;
 /** テキストを読み上げ、読み終わったら resolve する */
-function speak(text, lang = 'en', rateMul = 1) {
+async function speak(text, lang = 'en', rateMul = 1) {
+  if (!text) return;
+  const id = ++speakId;
+  stopAudio();
+  if (synth) synth.cancel();
+  if (lang === 'en' && cloudReady()) {
+    try {
+      const blob = await cloudAudio(text);
+      if (id !== speakId) return;
+      return await playBlob(blob, Math.max(0.3, Math.min(2, settings.rate * rateMul)));
+    } catch (e) {
+      if (id !== speakId) return;
+      cloudFail(e);
+    }
+  }
+  return browserSpeak(text, lang, rateMul);
+}
+function browserSpeak(text, lang, rateMul) {
   return new Promise((resolve) => {
     if (!synth || !text) return resolve();
     synth.cancel();
@@ -116,7 +232,7 @@ function speak(text, lang = 'en', rateMul = 1) {
     synth.speak(u);
   });
 }
-function stopSpeech() { if (synth) synth.cancel(); }
+function stopSpeech() { speakId++; stopAudio(); if (synth) synth.cancel(); }
 
 const guessKind = (s) => (s.trim().split(/\s+/).length <= 1 ? 'word' : 'phrase');
 
@@ -762,7 +878,61 @@ document.addEventListener('keydown', (e) => {
 /* =========================================================
    設定・バックアップ
    ========================================================= */
-$('#btnSettings').onclick = () => { loadVoices(); $('#settingsModal').hidden = false; };
+$('#btnSettings').onclick = () => {
+  loadVoices();
+  $('#cloudOn').checked = !!settings.cloudOn;
+  $('#cloudKey').value = settings.cloudKey || '';
+  if (!settings.cloudKey || !$('#cloudVoice').options.length || $('#cloudVoice').value !== settings.cloudVoice) loadCloudVoices();
+  updateCloudStatus();
+  $('#settingsModal').hidden = false;
+};
+
+/* ネイティブ音声の設定 */
+const REGION = { US: '米国', GB: '英国', AU: '豪州', IN: 'インド' };
+async function loadCloudVoices() {
+  const sel = $('#cloudVoice');
+  if (!settings.cloudKey) { sel.innerHTML = '<option value="">（API キーを入れると声を選べます）</option>'; return updateCloudStatus(); }
+  sel.innerHTML = '<option value="">読み込み中…</option>';
+  try {
+    const r = await fetch(`${TTS_API}/voices`, { headers: { 'X-Goog-Api-Key': settings.cloudKey } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+    const rank = (n) => (/Chirp3-HD/.test(n) ? 0 : 1) * 10 + (/^en-US/.test(n) ? 0 : /^en-GB/.test(n) ? 1 : 2);
+    const list = (j.voices || []).filter((v) => /^en-(US|GB|AU)-(Chirp3-HD|Neural2)-/.test(v.name))
+      .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+    if (!list.length) throw new Error('英語の声が見つかりません');
+    sel.innerHTML = list.map((v) => {
+      const [, region, type, who] = v.name.match(/^en-(\w+)-(Chirp3-HD|Neural2)-(.+)$/);
+      const g = v.ssmlGender === 'FEMALE' ? '女性' : v.ssmlGender === 'MALE' ? '男性' : '';
+      return `<option value="${esc(v.name)}">${type === 'Chirp3-HD' ? '★ ' : ''}${esc(who)}（${g}）— ${REGION[region] || region}・${type === 'Chirp3-HD' ? 'Chirp 3 HD' : 'Neural2'}</option>`;
+    }).join('');
+    if (!list.some((v) => v.name === settings.cloudVoice)) {
+      settings.cloudVoice = (list.find((v) => v.name === 'en-US-Chirp3-HD-Aoede') || list[0]).name;
+      saveSettings();
+    }
+    sel.value = settings.cloudVoice;
+    updateCloudStatus();
+  } catch (e) {
+    sel.innerHTML = '<option value="">（声を読み込めませんでした）</option>';
+    updateCloudStatus('⚠ API キーを確認してください：' + e.message);
+  }
+}
+async function updateCloudStatus(err) {
+  const box = $('#cloudStatus');
+  if (err) { box.textContent = err; return; }
+  const u = ttsUsage().chars;
+  const n = await idbCount();
+  box.textContent = (cloudReady() ? '✅ ネイティブ音声を使っています。' : settings.cloudOn ? '⚠ API キーと声を設定してください。' : '')
+    + ` 今月の使用量 ${u.toLocaleString()} / ${FREE_CAP.toLocaleString()} 文字 ・ 保存済みの音声 ${n} 件（再生は無料）`;
+  updateVoiceInfo();
+}
+$('#cloudOn').onchange = (e) => { settings.cloudOn = e.target.checked; saveSettings(); updateCloudStatus(); };
+$('#cloudKey').onchange = (e) => {
+  settings.cloudKey = e.target.value.trim();
+  if (settings.cloudKey && !settings.cloudOn) { settings.cloudOn = true; $('#cloudOn').checked = true; }
+  saveSettings(); loadCloudVoices();
+};
+$('#cloudVoice').onchange = (e) => { settings.cloudVoice = e.target.value; saveSettings(); updateCloudStatus(); };
 $('#btnBackup').onclick = () => ($('#backupModal').hidden = false);
 $$('[data-close]').forEach((b) => (b.onclick = () => (b.closest('.modal').hidden = true)));
 $$('.modal').forEach((m) => m.addEventListener('click', (e) => {
