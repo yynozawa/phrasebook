@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4f46e5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Phrasebook">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Phrasebook — 英文から作る暗記カード</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Phrasebook</h1>
+      <p class="sub">覚えたい英語フレーズ・単語を暗記カードに</p>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost sm" id="btnSettings">⚙ 音声設定</button>
+      <button class="btn ghost sm" id="btnBackup">💾 バックアップ</button>
+    </div>
+  </header>
+
+  <!-- ホーム -->
+  <section id="viewHome">
+    <button class="create-bar" id="btnCreate"><span class="plus">＋</span> カードを作成</button>
+
+    <button class="review-all" id="btnReviewAll">
+      <span>🔥 今日の復習（全デッキ）</span><span class="pill" id="dueAll">0 件</span>
+    </button>
+
+    <h2 class="section-title">デッキ</h2>
+    <div id="deckList" class="deck-list"></div>
+    <p id="emptyDecks" class="empty">まだデッキがありません。「カードを作成」から始めましょう。</p>
+  </section>
+
+  <!-- 作成 -->
+  <section id="viewCreate" hidden>
+    <div class="card-panel">
+      <div class="panel-head">
+        <h2>カードを作成</h2>
+        <button class="btn ghost sm" data-back>← 戻る</button>
+      </div>
+
+      <label class="lbl">保存先</label>
+      <select id="appendTo" class="input"></select>
+      <input id="deckName" class="input mt-s" placeholder="新しいデッキ名（例：TOEIC Part 3 / 洋書 Chapter 1）">
+
+      <label class="lbl">英語（この入力がそのまま1枚のカードになります）</label>
+      <textarea id="srcText" class="input" rows="3" placeholder="例：I'm looking forward to working with you."></textarea>
+
+      <div class="panel-head mt-s">
+        <label class="lbl">日本語訳（任意）</label>
+        <button class="btn ghost sm" id="btnTranslate" title="無料翻訳API(MyMemory)で日本語訳を自動入力します">🌐 訳を自動入力</button>
+      </div>
+      <input id="jaText" class="input" placeholder="例：一緒に仕事できるのを楽しみにしています。">
+
+      <label class="lbl">メモ（任意）</label>
+      <input id="noteText" class="input" placeholder="使う場面・例文など">
+
+      <div class="row gap">
+        <button class="btn primary" id="btnSaveDeck">＋ カードを追加</button>
+        <button class="btn ghost" id="btnPreview">🔊 読み上げ確認</button>
+        <span class="hint hint-key">Ctrl + Enter でも追加できます</span>
+      </div>
+
+      <div id="addedBox" hidden>
+        <h3 class="mt">追加したカード <span class="muted" id="addedCount"></span></h3>
+        <div id="addedList"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- デッキ詳細 -->
+  <section id="viewDeck" hidden>
+    <div class="card-panel">
+      <div class="panel-head">
+        <h2 id="deckTitle"></h2>
+        <button class="btn ghost sm" data-back>← 戻る</button>
+      </div>
+      <div class="mode-grid">
+        <button class="mode primary-mode" id="btnStudy"><b>📖 学習する</b><span>復習期限のカード <em id="deckDue">0</em> 件</span></button>
+        <button class="mode" id="btnPractice"><b>🔄 全カード練習</b><span>順番・シャッフルで全部</span></button>
+        <button class="mode" id="btnAuto"><b>🎧 自動再生</b><span>聞き流し・ハンズフリー</span></button>
+      </div>
+      <div class="row gap mt">
+        <div class="seg small" id="direction">
+          <button data-dir="en" class="on">英 → 日</button>
+          <button data-dir="ja">日 → 英</button>
+        </div>
+        <label class="chk"><input type="checkbox" id="optShuffle" checked> シャッフル</label>
+      </div>
+
+      <div class="panel-head mt">
+        <h3>カード一覧 <span class="muted" id="cardCount"></span></h3>
+        <div class="row gap-s">
+          <button class="btn ghost sm" id="btnAddMore">＋ カードを追加</button>
+          <button class="btn ghost sm danger" id="btnDeleteDeck">デッキ削除</button>
+        </div>
+      </div>
+      <div id="cardTable"></div>
+    </div>
+  </section>
+</div>
+
+<!-- 学習モーダル -->
+<div class="modal" id="studyModal" hidden>
+  <div class="modal-box study">
+    <div class="study-head">
+      <div class="row gap-s wrap-row">
+        <span class="remain" id="remain"></span>
+        <button class="chip" id="toggleAutoVoice">🔊 自動音声ON</button>
+        <span class="chip mode-chip" id="modeChip"></span>
+      </div>
+      <button class="x" id="closeStudy">✕</button>
+    </div>
+    <div class="progress"><div id="progressBar"></div></div>
+
+    <div class="flash" id="flash">
+      <div class="flash-tools">
+        <button class="chip" id="btnSpeak" title="音声 (R)">🔊 [R]</button>
+        <button class="chip" id="btnSlow" title="ゆっくり再生">🐢 ゆっくり</button>
+      </div>
+      <div class="kind" id="kind"></div>
+      <div class="front" id="front"></div>
+      <div class="back" id="back" hidden>
+        <div class="divider"></div>
+        <div class="answer" id="answer"></div>
+        <div class="note" id="note"></div>
+      </div>
+      <div class="hint center" id="flashHint">クリック または [Space / Enter] で答えを表示 ｜ [R] で音声</div>
+    </div>
+
+    <div id="btnsReveal">
+      <button class="btn primary block" id="btnReveal">答えを見る<span class="hint-key">&nbsp;[Space / Enter]</span></button>
+    </div>
+    <div id="btnsGrade" class="grade" hidden>
+      <button class="g again" data-g="0">もう一度<small>[1]</small></button>
+      <button class="g hard" data-g="1">あやしい<small>[2]</small></button>
+      <button class="g good" data-g="2">覚えた<small>[3]</small></button>
+      <button class="g easy" data-g="3">簡単<small>[4]</small></button>
+    </div>
+  </div>
+</div>
+
+<!-- 自動再生モーダル -->
+<div class="modal" id="autoModal" hidden>
+  <div class="modal-box study">
+    <div class="study-head">
+      <span class="remain" id="autoPos"></span>
+      <button class="x" id="closeAuto">✕</button>
+    </div>
+    <div class="progress"><div id="autoBar"></div></div>
+    <div class="flash auto">
+      <div class="kind" id="autoStage"></div>
+      <div class="front" id="autoFront"></div>
+      <div class="answer" id="autoBack"></div>
+    </div>
+    <div class="auto-opts">
+      <label>英語の繰り返し <select id="aRepeat"><option>1</option><option selected>2</option><option>3</option><option>5</option></select> 回</label>
+      <label>間隔 <select id="aGap"><option value="0.5">0.5</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="5">5</option></select> 秒</label>
+      <label>速度 <select id="aRate"><option value="0.6">0.6x</option><option value="0.8">0.8x</option><option value="1" selected>1.0x</option><option value="1.2">1.2x</option></select></label>
+      <label class="chk"><input type="checkbox" id="aJa" checked> 日本語訳も読む</label>
+      <label class="chk"><input type="checkbox" id="aHide"> 訳を後から表示（リスニング練習）</label>
+      <label class="chk"><input type="checkbox" id="aLoop" checked> ループ</label>
+    </div>
+    <div class="row center gap">
+      <button class="btn ghost" id="aPrev">⏮</button>
+      <button class="btn primary wide" id="aPlay">⏸ 一時停止</button>
+      <button class="btn ghost" id="aNext">⏭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 音声設定 -->
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-box">
+    <div class="study-head"><h3>音声設定</h3><button class="x" data-close>✕</button></div>
+    <label class="lbl">英語の音声</label>
+    <select id="voiceEn" class="input"></select>
+    <label class="lbl">日本語の音声</label>
+    <select id="voiceJa" class="input"></select>
+    <label class="lbl">通常の速度 <span id="rateVal"></span></label>
+    <input type="range" id="rate" min="0.5" max="1.5" step="0.05" value="1">
+    <label class="lbl">音量 <span id="volVal"></span></label>
+    <input type="range" id="vol" min="0" max="1" step="0.05" value="1">
+    <div class="row gap mt"><button class="btn primary" id="testVoice">▶ テスト再生</button></div>
+    <p class="hint">音声はブラウザ内蔵の読み上げ機能を使います。Chrome / Edge だと自然な音声（Google / Microsoft Online）が選べます。</p>
+  </div>
+</div>
+
+<!-- バックアップ -->
+<div class="modal" id="backupModal" hidden>
+  <div class="modal-box">
+    <div class="study-head"><h3>バックアップ</h3><button class="x" data-close>✕</button></div>
+    <p class="hint">データはこのブラウザ内（localStorage）に保存されています。別の端末へ移すときはファイルに書き出してください。</p>
+    <div class="row gap">
+      <button class="btn primary" id="btnExport">⬇ 書き出し (JSON)</button>
+      <label class="btn ghost">⬆ 読み込み<input type="file" id="importFile" accept=".json" hidden></label>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
