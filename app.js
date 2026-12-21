@@ -455,8 +455,8 @@ function openTool(card, tab) {
   T = { card, a: null, b: null };
   $('#toolEn').textContent = card.en;
   $('#toolJa').textContent = card.ja || '';
-  $('#altsStatus').textContent = '';
   $('#altOwnEn').value = '';
+  $('#altOwnJa').value = '';
   renderTokens();
   renderChildren();
   renderAlts();
@@ -539,7 +539,6 @@ function bindSay(root) { $$(root + ' [data-say]').forEach((b) => (b.onclick = ()
 /* ---- 言い替え ---- */
 function renderAlts() {
   const alts = T.card.alts || [];
-  $('#altsGen').textContent = alts.length ? '✨ AIでさらに表示' : '✨ AIで言い替えを表示';
   $('#altsList').innerHTML = alts.length ? alts.map((a, i) => `
     <div class="alt">
       <button class="icon" data-say="${esc(a.en)}">▶</button>
@@ -568,37 +567,16 @@ function mergeAlts(list) {
   save();
   return n;
 }
-$('#altsGen').onclick = async () => {
-  const card = T.card;
-  const btn = $('#altsGen');
-  btn.disabled = true;
-  $('#altsStatus').textContent = 'AIが考えています…';
-  try {
-    const r = await fetch('/api/paraphrase', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: card.en, ja: card.ja, exclude: (card.alts || []).map((a) => a.en) }),
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || (r.status === 404 ? 'AI機能は公開版（Vercel）でのみ使えます' : 'エラー ' + r.status));
-    if (T?.card !== card) return;
-    const n = mergeAlts(data.paraphrases || []);
-    $('#altsStatus').textContent = n ? `${n} 件追加しました` : '新しい言い替えは見つかりませんでした';
-    renderAlts();
-  } catch (e) {
-    $('#altsStatus').textContent = '⚠ ' + e.message;
-  } finally {
-    btn.disabled = false;
-  }
-};
 $('#altOwnAdd').onclick = () => {
   const en = $('#altOwnEn').value.trim();
   if (!en) return;
-  mergeAlts([{ en, ja: '', nuance: '' }]);
+  mergeAlts([{ en, ja: $('#altOwnJa').value.trim(), nuance: '' }]);
   $('#altOwnEn').value = '';
+  $('#altOwnJa').value = '';
+  $('#altOwnEn').focus();
   renderAlts();
 };
-$('#altOwnEn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#altOwnAdd').click(); });
+['#altOwnEn', '#altOwnJa'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) $('#altOwnAdd').click(); }));
 
 /* 学習画面から開く */
 $('#studySplit').onclick = (e) => { e.stopPropagation(); if (S && cur()) { stopSpeech(); openTool(cur(), 'split'); } };
