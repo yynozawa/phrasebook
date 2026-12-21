@@ -1,0 +1,10 @@
+{
+  "name": "phrasebook",
+  "private": true,
+  "scripts": {
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0"
+  }
+}

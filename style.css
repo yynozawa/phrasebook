@@ -37,7 +37,7 @@ body {
 .btn {
   border: 1px solid transparent; border-radius: 10px; padding: 10px 18px;
   font: inherit; font-weight: 600; cursor: pointer; transition: .15s;
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
 }
 .btn.sm { padding: 6px 12px; font-size: 13px; }
 .btn.primary { background: var(--pri-strong); color: #fff; }
@@ -186,3 +186,23 @@ input[type=range] { width: 100%; accent-color: var(--pri); }
   .flash { min-height: 180px; }
   .btn.wide { min-width: 120px; }
 }
+
+/* 分解・言い替え */
+.top-modal { z-index: 60; align-items: start; padding-top: 6vh; }
+@media (max-width: 560px) { .top-modal { padding-top: 8px; } }
+.tool-src { margin: 14px 0 8px; padding: 12px 14px; background: var(--soft); border: 1px solid var(--line); border-radius: 12px; }
+.tool-en { font-weight: 700; font-size: 17px; }
+.tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.tok { border: 1px solid var(--line); background: var(--field); color: var(--text); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 16px; cursor: pointer; }
+.tok.sel { background: var(--pri-strong); border-color: var(--pri-strong); color: #fff; }
+.tok.anchor { outline: 2px solid var(--pri); }
+.split-preview { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--pri-soft); font-weight: 700; font-size: 17px; }
+.sub-h { font-size: 13px; color: var(--muted); margin: 18px 0 4px; font-weight: 700; }
+.alt { display: grid; grid-template-columns: 34px 1fr auto; gap: 8px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.alt b { display: block; }
+.alt .ja { color: var(--text2); font-size: 14px; }
+.alt .nu { color: var(--muted); font-size: 12px; }
+.alt .add { white-space: nowrap; }
+.row.nowrap { flex-wrap: nowrap; }
+.card-tools { display: flex; gap: 6px; justify-content: center; margin-top: 12px; }
+.icon.tool { border-radius: 8px; width: auto; padding: 0 8px; font-size: 12px; }

@@ -216,8 +216,12 @@ function renderDeck() {
         <div class="t-en" contenteditable="plaintext-only" spellcheck="false">${esc(c.en)}</div>
         <div class="t-ja" contenteditable="plaintext-only" data-ph="訳を追加">${esc(c.ja) || '<span class="hint">（クリックして訳を追加）</span>'}</div>
         ${c.note ? `<div class="hint">${esc(c.note)}</div>` : ''}
+        ${c.alts?.length ? `<div class="hint">💬 言い替え ${c.alts.length} 件</div>` : ''}
       </div>
-      <div class="row gap-s"><span class="lv">${levelLabel(c)}</span><button class="icon del" title="削除">🗑</button></div>
+      <div class="row gap-s"><span class="lv">${levelLabel(c)}</span>
+        <button class="icon tool t-split" title="フレーズを分ける">✂</button>
+        <button class="icon tool t-alts" title="言い替え">💬</button>
+        <button class="icon del" title="削除">🗑</button></div>
     </div>`).join('') || '<p class="empty">カードがありません</p>';
 
   $$('.crow').forEach((row) => {
@@ -227,6 +231,8 @@ function renderDeck() {
     en.onblur = () => { const v = en.textContent.trim(); if (v && v !== c.en) { c.en = v; save(); } };
     ja.onfocus = () => { if (!c.ja) ja.textContent = ''; };
     ja.onblur = () => { c.ja = ja.textContent.trim(); save(); if (!c.ja) ja.innerHTML = '<span class="hint">（クリックして訳を追加）</span>'; };
+    row.querySelector('.t-split').onclick = () => openTool(c, 'split');
+    row.querySelector('.t-alts').onclick = () => openTool(c, 'alts');
     row.querySelector('.del').onclick = () => {
       if (!confirm('このカードを削除しますか？')) return;
       d.cards = d.cards.filter((x) => x !== c); save(); renderDeck();
@@ -296,6 +302,7 @@ function showCard() {
   $('#front').textContent = en ? c.en : c.ja;
   $('#answer').textContent = en ? (c.ja || '（訳が未登録です）') : c.en;
   $('#note').textContent = c.note || '';
+  $('.card-tools').hidden = false;
   $('#back').hidden = true;
   $('#flashHint').hidden = false;
   $('#btnsReveal').hidden = false;
@@ -345,6 +352,7 @@ function finishStudy() {
   $('#btnsReveal').hidden = true;
   $('#btnsGrade').hidden = true;
   $('#remain').textContent = '完了';
+  $('.card-tools').hidden = true;
   S.finished = true;
 }
 function closeStudy() {
@@ -437,9 +445,170 @@ $('#aNext').onclick = () => autoJump(1);
 $('#closeAuto').onclick = () => { if (A) { A.playing = false; A.token++; } A = null; stopSpeech(); $('#autoModal').hidden = true; };
 
 /* =========================================================
+   フレーズを分ける ／ 言い替え
+   ========================================================= */
+let T = null; // { card, a, b }
+const deckOf = (card) => db.decks.find((d) => d.cards.includes(card)) || getDeck(currentDeckId);
+const trimPunct = (s) => s.replace(/^[\s"“”‘’'(\[,.;:!?-]+|[\s"“”‘’'()\],.;:!?-]+$/g, '').replace(/^(['’])/, '');
+
+function openTool(card, tab) {
+  T = { card, a: null, b: null };
+  $('#toolEn').textContent = card.en;
+  $('#toolJa').textContent = card.ja || '';
+  $('#altsStatus').textContent = '';
+  $('#altOwnEn').value = '';
+  renderTokens();
+  renderChildren();
+  renderAlts();
+  switchTab(tab);
+  $('#toolModal').hidden = false;
+}
+function closeTool() {
+  $('#toolModal').hidden = true;
+  T = null;
+  if (!$('#viewDeck').hidden) renderDeck();
+}
+function switchTab(tab) {
+  $$('#toolTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  $('#tabSplit').hidden = tab !== 'split';
+  $('#tabAlts').hidden = tab !== 'alts';
+}
+$$('#toolTabs button').forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
+$('#closeTool').onclick = closeTool;
+$('#toolModal').addEventListener('click', (e) => { if (e.target.id === 'toolModal') closeTool(); });
+
+/* ---- 分ける ---- */
+function words() { return T.card.en.split(/\s+/).filter(Boolean); }
+function range() {
+  if (T.a === null) return null;
+  const b = T.b === null ? T.a : T.b;
+  return [Math.min(T.a, b), Math.max(T.a, b)];
+}
+function renderTokens() {
+  const r = range();
+  $('#tokens').innerHTML = words().map((w, i) => {
+    const sel = r && i >= r[0] && i <= r[1];
+    const anchor = T.a === i && T.b === null;
+    return `<button class="tok ${sel ? 'sel' : ''} ${anchor ? 'anchor' : ''}" data-i="${i}">${esc(w)}</button>`;
+  }).join('');
+  $$('#tokens .tok').forEach((b) => (b.onclick = () => {
+    const i = Number(b.dataset.i);
+    if (T.a === null || T.b !== null) { T.a = i; T.b = null; } else T.b = i;
+    renderTokens();
+  }));
+  const text = r ? trimPunct(words().slice(r[0], r[1] + 1).join(' ')) : '';
+  $('#splitForm').hidden = !text;
+  if (text && $('#splitText').textContent !== text) { $('#splitText').textContent = text; $('#splitJa').value = ''; }
+}
+$('#splitSay').onclick = () => speak($('#splitText').textContent, 'en');
+$('#splitClear').onclick = () => { T.a = T.b = null; renderTokens(); };
+$('#splitTranslate').onclick = async () => {
+  const btn = $('#splitTranslate');
+  btn.disabled = true; btn.textContent = '🌐 翻訳中…';
+  try { $('#splitJa').value = await translate($('#splitText').textContent); }
+  catch { toast('翻訳に失敗しました'); }
+  btn.disabled = false; btn.textContent = '🌐 訳を自動入力';
+};
+$('#splitAdd').onclick = () => {
+  const en = $('#splitText').textContent.trim();
+  if (!en) return;
+  if (addCardTo(deckOf(T.card), { en, ja: $('#splitJa').value.trim(), note: '元の文: ' + T.card.en, parentId: T.card.id })) {
+    T.a = T.b = null;
+    renderTokens();
+    renderChildren();
+  }
+};
+function addCardTo(deck, { en, ja = '', note = '', parentId }) {
+  if (deck.cards.some((c) => c.en.toLowerCase() === en.toLowerCase())) { toast('同じカードがすでにあります'); return false; }
+  deck.cards.push({ id: uid(), en, ja, note, kind: guessKind(en), parentId, box: 0, due: 0, reps: 0 });
+  save();
+  toast(`「${deck.name}」に追加しました`);
+  return true;
+}
+function renderChildren() {
+  const kids = deckOf(T.card).cards.filter((c) => c.parentId === T.card.id);
+  $('#childList').innerHTML = kids.length
+    ? `<div class="sub-h">この文から作ったカード（${kids.length}）</div>` + kids.map((c) => `
+      <div class="alt"><button class="icon" data-say="${esc(c.en)}">▶</button>
+        <div><b>${esc(c.en)}</b><div class="ja">${esc(c.ja)}</div></div><span></span></div>`).join('')
+    : '';
+  bindSay('#childList');
+}
+function bindSay(root) { $$(root + ' [data-say]').forEach((b) => (b.onclick = () => speak(b.dataset.say, 'en'))); }
+
+/* ---- 言い替え ---- */
+function renderAlts() {
+  const alts = T.card.alts || [];
+  $('#altsGen').textContent = alts.length ? '✨ AIでさらに表示' : '✨ AIで言い替えを表示';
+  $('#altsList').innerHTML = alts.length ? alts.map((a, i) => `
+    <div class="alt">
+      <button class="icon" data-say="${esc(a.en)}">▶</button>
+      <div><b>${esc(a.en)}</b>${a.ja ? `<div class="ja">${esc(a.ja)}</div>` : ''}${a.nuance ? `<div class="nu">${esc(a.nuance)}</div>` : ''}</div>
+      <div class="row gap-s"><button class="btn ghost sm add" data-add="${i}">＋カード</button><button class="icon del" data-del="${i}">🗑</button></div>
+    </div>`).join('') : '<p class="hint">まだ言い替えはありません。</p>';
+  bindSay('#altsList');
+  $$('#altsList [data-add]').forEach((b) => (b.onclick = () => {
+    const a = alts[b.dataset.add];
+    addCardTo(deckOf(T.card), { en: a.en, ja: a.ja, note: '言い替え元: ' + T.card.en + (a.nuance ? '\n' + a.nuance : ''), parentId: T.card.id });
+    renderChildren();
+  }));
+  $$('#altsList [data-del]').forEach((b) => (b.onclick = () => { alts.splice(Number(b.dataset.del), 1); save(); renderAlts(); }));
+}
+function mergeAlts(list) {
+  const card = T.card;
+  card.alts = card.alts || [];
+  const seen = new Set([card.en, ...card.alts.map((a) => a.en)].map((s) => s.toLowerCase()));
+  let n = 0;
+  for (const a of list) {
+    if (!a?.en || seen.has(a.en.toLowerCase())) continue;
+    seen.add(a.en.toLowerCase());
+    card.alts.push({ en: a.en, ja: a.ja || '', nuance: a.nuance || '' });
+    n++;
+  }
+  save();
+  return n;
+}
+$('#altsGen').onclick = async () => {
+  const card = T.card;
+  const btn = $('#altsGen');
+  btn.disabled = true;
+  $('#altsStatus').textContent = 'AIが考えています…';
+  try {
+    const r = await fetch('/api/paraphrase', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: card.en, ja: card.ja, exclude: (card.alts || []).map((a) => a.en) }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || (r.status === 404 ? 'AI機能は公開版（Vercel）でのみ使えます' : 'エラー ' + r.status));
+    if (T?.card !== card) return;
+    const n = mergeAlts(data.paraphrases || []);
+    $('#altsStatus').textContent = n ? `${n} 件追加しました` : '新しい言い替えは見つかりませんでした';
+    renderAlts();
+  } catch (e) {
+    $('#altsStatus').textContent = '⚠ ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+$('#altOwnAdd').onclick = () => {
+  const en = $('#altOwnEn').value.trim();
+  if (!en) return;
+  mergeAlts([{ en, ja: '', nuance: '' }]);
+  $('#altOwnEn').value = '';
+  renderAlts();
+};
+$('#altOwnEn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#altOwnAdd').click(); });
+
+/* 学習画面から開く */
+$('#studySplit').onclick = (e) => { e.stopPropagation(); if (S && cur()) { stopSpeech(); openTool(cur(), 'split'); } };
+$('#studyAlts').onclick = (e) => { e.stopPropagation(); if (S && cur()) { stopSpeech(); openTool(cur(), 'alts'); } };
+
+/* =========================================================
    キーボード操作
    ========================================================= */
 document.addEventListener('keydown', (e) => {
+  if (!$('#toolModal').hidden) { if (e.key === 'Escape') closeTool(); return; }
   if (e.target.matches('input, textarea, select, [contenteditable]')) return;
   if (!$('#studyModal').hidden && S) {
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); S.finished ? closeStudy() : reveal(); }
