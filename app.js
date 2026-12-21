@@ -9,6 +9,7 @@ const DAY = 86400000;
 const INTERVALS = [0, 1, 3, 7, 14, 30, 60, 120]; // 箱ごとの復習間隔（日）
 
 let db = load(STORE_KEY, { decks: [] });
+db.diary ||= [];
 let settings = Object.assign(
   { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true, cloudOn: false, cloudKey: '', cloudVoice: '' },
   load(SETTINGS_KEY, {})
@@ -303,12 +304,18 @@ async function phraseIpa(text) {
    画面遷移
    ========================================================= */
 let currentDeckId = null;
+const VIEWS = ['#viewHome', '#viewCreate', '#viewDeck', '#viewDiary', '#viewDiaryEdit', '#viewDiaryRead'];
 function show(view) {
-  ['#viewHome', '#viewCreate', '#viewDeck'].forEach((v) => ($(v).hidden = v !== view));
+  VIEWS.forEach((v) => ($(v).hidden = v !== view));
+  $('#mainTabs').hidden = !['#viewHome', '#viewDiary'].includes(view);
+  $$('#mainTabs button').forEach((b) => b.classList.toggle('on', (b.dataset.tab === 'diary') === view.startsWith('#viewDiary')));
   window.scrollTo(0, 0);
   if (view === '#viewHome') renderHome();
   if (view === '#viewDeck') renderDeck();
+  if (view === '#viewDiary') renderDiaryList();
+  if (view === '#viewDiaryRead') renderNotebook();
 }
+$$('#mainTabs button').forEach((b) => (b.onclick = () => show(b.dataset.tab === 'diary' ? '#viewDiary' : '#viewHome')));
 $$('[data-back]').forEach((b) => (b.onclick = () => show(currentDeckId && b.closest('#viewCreate') && createTarget ? '#viewDeck' : '#viewHome')));
 
 const getDeck = (id) => db.decks.find((d) => d.id === id);
@@ -855,6 +862,160 @@ $('#studySplit').onclick = (e) => { e.stopPropagation(); if (S && cur()) { stopS
 $('#studyAlts').onclick = (e) => { e.stopPropagation(); if (S && cur()) { stopSpeech(); openTool(cur(), 'alts'); } };
 
 /* =========================================================
+   英語日記
+   ========================================================= */
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const WDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function dateParts(s) {
+  const [y, m, d] = (s || todayStr()).split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return { y, m, d, mon: MONTHS[m - 1], wd: WDAYS[dt.getDay()] };
+}
+const wordCount = (s) => (s.match(/[A-Za-z0-9’']+/g) || []).length;
+const getEntry = (id) => db.diary.find((e) => e.id === id);
+let diaryId = null;   // 表示・編集中の日記
+let nbMode = 'pen';   // 添削の表示：pen＝赤ペン / clean＝清書
+
+function renderDiaryList() {
+  const list = db.diary.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created);
+  $('#diaryList').innerHTML = list.map((e) => {
+    const p = dateParts(e.date);
+    const first = e.body.split('\n').find((l) => l.trim()) || '';
+    return `<div class="diary-item" data-id="${e.id}">
+      <div class="d-date"><b>${p.d}</b><span>${p.mon} ${p.y}</span><span class="wd">${p.wd}</span></div>
+      <div class="d-main">
+        <h3>${esc(e.title || first)}</h3>
+        ${e.title ? `<p>${esc(first)}</p>` : ''}
+        <div class="d-meta">${wordCount(e.body)} words${e.fix ? '<span class="badge">添削済み</span>' : ''}</div>
+      </div>
+      <span class="go">読む ›</span></div>`;
+  }).join('');
+  $('#emptyDiary').hidden = list.length > 0;
+  $$('.diary-item').forEach((el) => (el.onclick = () => { diaryId = el.dataset.id; show('#viewDiaryRead'); }));
+}
+
+/* ---------- 書く ---------- */
+let diarySnapshot = '';
+const diaryFields = () => ({ date: $('#dDate').value, title: $('#dTitle').value.trim(), body: $('#dBody').value.trim(), fix: $('#dFix').value.trim(), note: $('#dNote').value.trim() });
+function openDiaryEdit(id) {
+  diaryId = id;
+  const e = id ? getEntry(id) : null;
+  $('#diaryEditTitle').textContent = e ? '日記を編集' : '日記を書く';
+  $('#dDate').value = e?.date || todayStr();
+  $('#dTitle').value = e?.title || '';
+  $('#dBody').value = e?.body || '';
+  $('#dFix').value = e?.fix || '';
+  $('#dNote').value = e?.note || '';
+  updateDiaryCount();
+  diarySnapshot = JSON.stringify(diaryFields());
+  show('#viewDiaryEdit');
+  (e ? $('#dFix') : $('#dBody')).focus();
+}
+function updateDiaryCount() { $('#dCount').textContent = `${wordCount($('#dBody').value)} words`; }
+$('#dBody').addEventListener('input', updateDiaryCount);
+$('#btnNewDiary').onclick = () => openDiaryEdit(null);
+$('#dCopy').onclick = () => {
+  const body = $('#dBody').value.trim();
+  if (!body) return toast('先に日記の本文を書いてください');
+  if ($('#dFix').value.trim() && !confirm('添削欄を本文で上書きしますか？')) return;
+  $('#dFix').value = body;
+  $('#dFix').focus();
+};
+$('#diaryEditBack').onclick = () => {
+  if (JSON.stringify(diaryFields()) !== diarySnapshot && !confirm('保存せずに戻りますか？')) return;
+  show(diaryId && getEntry(diaryId) ? '#viewDiaryRead' : '#viewDiary');
+};
+$('#dSave').onclick = () => {
+  const f = diaryFields();
+  if (!f.body) return toast('日記の本文を書いてください');
+  let e = diaryId && getEntry(diaryId);
+  if (e) Object.assign(e, f, { updated: Date.now() });
+  else { e = { id: uid(), ...f, created: Date.now(), updated: Date.now() }; db.diary.push(e); }
+  save();
+  diaryId = e.id;
+  diarySnapshot = JSON.stringify(f);
+  toast('日記を保存しました');
+  show('#viewDiaryRead');
+};
+['#dDate', '#dTitle', '#dBody', '#dFix', '#dNote'].forEach((id) => $(id).addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#dSave').click(); }
+}));
+
+/* ---------- 読む（ノート表示） ---------- */
+/** 単語ごとの差分（最長共通部分列）。改行も1語として扱う */
+function wordDiff(a, b) {
+  const tok = (s) => s.replace(/\r/g, '').split('\n').flatMap((line, i) => (i ? ['\n'] : []).concat(line.split(/[ \t]+/).filter(Boolean)));
+  const A = tok(a), B = tok(b), n = A.length, m = B.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const ops = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) { ops.push(['=', A[i]]); i++; j++; }
+    else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) ops.push(['+', B[j++]]);
+    else ops.push(['-', A[i++]]);
+  }
+  return ops;
+}
+/** 赤ペン表示：消した語は取り消し線、足した語は赤 */
+function penHtml(orig, fix) {
+  const out = [];
+  let del = [], ins = [];
+  // 連続した変更はまとめて「消した語 → 足した語」の順に書く
+  const flush = () => {
+    const d = del.filter((w) => w !== '\n'), a = ins.filter((w) => w !== '\n');
+    if (d.length) out.push(`<del>${d.map(esc).join(' ')}</del>`);
+    if (a.length) out.push(`<ins>${a.map(esc).join(' ')}</ins>`);
+    ins.filter((w) => w === '\n').forEach(() => out.push('\n'));
+    del = []; ins = [];
+  };
+  for (const [t, w] of wordDiff(orig, fix)) {
+    if (t === '=') { flush(); out.push(w === '\n' ? '\n' : esc(w)); }
+    else (t === '-' ? del : ins).push(w);
+  }
+  flush();
+  return out.reduce((s, w) => (w === '\n' ? s + '\n' : s + (s && !s.endsWith('\n') ? ' ' : '') + w), '');
+}
+const paraHtml = (s) => esc(s);
+
+function renderNotebook() {
+  const e = getEntry(diaryId);
+  if (!e) return show('#viewDiary');
+  const p = dateParts(e.date);
+  const changed = e.fix && e.fix !== e.body;
+  $('#notebook').innerHTML = `
+    <div class="nb-date"><span>${p.y}.${String(p.m).padStart(2, '0')}.${String(p.d).padStart(2, '0')}</span><span class="wd">${p.wd}</span><span class="nb-words">${wordCount(e.body)} words</span></div>
+    ${e.title ? `<h2 class="nb-title">${esc(e.title)}</h2>` : ''}
+    <div class="nb-text">${paraHtml(e.body)}</div>
+    ${e.fix ? `
+    <div class="nb-gap"></div>
+    <div class="nb-head">
+      <span class="nb-label">添削</span>
+      <span class="nb-tools">
+        ${changed ? `<span class="seg small" id="nbMode"><button data-m="pen" class="${nbMode === 'pen' ? 'on' : ''}">赤ペン</button><button data-m="clean" class="${nbMode === 'clean' ? 'on' : ''}">清書</button></span>` : '<span class="muted">直すところはありませんでした</span>'}
+        <button class="icon" id="nbSay" title="添削後の文を読み上げ">▶</button>
+      </span>
+    </div>
+    <div class="nb-text nb-fix">${changed && nbMode === 'pen' ? penHtml(e.body, e.fix) : paraHtml(e.fix)}</div>` : ''}
+    ${e.note ? `
+    <div class="nb-gap"></div>
+    <div class="nb-head"><span class="nb-label note">メモ</span></div>
+    <div class="nb-text nb-note">${paraHtml(e.note)}</div>` : ''}`;
+  $$('#nbMode button').forEach((b) => (b.onclick = () => { nbMode = b.dataset.m; renderNotebook(); }));
+  if (e.fix) $('#nbSay').onclick = () => speak(e.fix.replace(/\s*\n\s*/g, ' '), 'en');
+}
+$('#diaryReadBack').onclick = () => { stopSpeech(); show('#viewDiary'); };
+$('#dEdit').onclick = () => { stopSpeech(); openDiaryEdit(diaryId); };
+$('#dDelete').onclick = () => {
+  const e = getEntry(diaryId);
+  if (!e || !confirm(`${e.date} の日記を削除しますか？元に戻せません。`)) return;
+  stopSpeech();
+  db.diary = db.diary.filter((x) => x !== e); save(); diaryId = null; show('#viewDiary');
+};
+
+/* =========================================================
    キーボード操作
    ========================================================= */
 document.addEventListener('keydown', (e) => {
@@ -967,8 +1128,11 @@ $('#importFile').onchange = async (e) => {
     const ids = new Set(db.decks.map((d) => d.id));
     const add = data.decks.filter((d) => !ids.has(d.id));
     db.decks.push(...add);
+    const dIds = new Set(db.diary.map((e) => e.id));
+    const addDiary = (Array.isArray(data.diary) ? data.diary : []).filter((e) => e?.id && !dIds.has(e.id));
+    db.diary.push(...addDiary);
     save(); renderHome();
-    toast(`${add.length} 個のデッキを読み込みました`);
+    toast(`${add.length} 個のデッキ` + (addDiary.length ? `と ${addDiary.length} 件の日記` : '') + 'を読み込みました');
     $('#backupModal').hidden = true;
   } catch { toast('ファイルを読み込めませんでした'); }
   e.target.value = '';

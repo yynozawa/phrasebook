@@ -27,6 +27,67 @@
     </div>
   </header>
 
+  <nav class="main-tabs" id="mainTabs">
+    <button data-tab="cards" class="on"><b>CARDS</b><span>暗記カード</span></button>
+    <button data-tab="diary"><b>DIARY</b><span>英語日記</span></button>
+  </nav>
+
+  <!-- 日記：一覧 -->
+  <section id="viewDiary" hidden>
+    <button class="create-bar" id="btnNewDiary"><span class="plus">＋</span> 日記を書く</button>
+    <h2 class="section-title">日記</h2>
+    <div id="diaryList" class="diary-list"></div>
+    <p id="emptyDiary" class="empty">まだ日記がありません。「日記を書く」から始めましょう。</p>
+  </section>
+
+  <!-- 日記：書く -->
+  <section id="viewDiaryEdit" hidden>
+    <div class="card-panel">
+      <div class="panel-head">
+        <h2 id="diaryEditTitle">日記を書く</h2>
+        <button class="btn ghost sm" id="diaryEditBack">← 戻る</button>
+      </div>
+
+      <label class="lbl">日付</label>
+      <input id="dDate" class="input" type="date">
+
+      <label class="lbl">タイトル（任意）</label>
+      <input id="dTitle" class="input" placeholder="例：A rainy Sunday">
+
+      <div class="panel-head mt-s">
+        <label class="lbl">日記（英語）</label>
+        <span class="muted" id="dCount">0 words</span>
+      </div>
+      <textarea id="dBody" class="input" rows="9" placeholder="Today I went to ..."></textarea>
+
+      <div class="panel-head mt-s">
+        <label class="lbl">添削</label>
+        <button class="btn ghost sm" id="dCopy" title="日記の本文を添削欄にコピーします。そこから直してください">↓ 本文をコピーして直す</button>
+      </div>
+      <textarea id="dFix" class="input fix-input" rows="9" placeholder="直した文を書きます（先生・友だち・自分で添削したもの）"></textarea>
+
+      <label class="lbl">メモ（任意）</label>
+      <textarea id="dNote" class="input" rows="3" placeholder="気づいたこと・覚えたい表現・日本語の意味など"></textarea>
+
+      <div class="row gap">
+        <button class="btn primary" id="dSave">保存する</button>
+        <span class="hint hint-key">Ctrl + Enter でも保存できます</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 日記：読む（ノート） -->
+  <section id="viewDiaryRead" hidden>
+    <div class="panel-head">
+      <button class="btn ghost sm" id="diaryReadBack">← 一覧</button>
+      <div class="row gap-s">
+        <button class="btn ghost sm" id="dEdit">✎ 編集</button>
+        <button class="btn ghost sm danger" id="dDelete">削除</button>
+      </div>
+    </div>
+    <article class="notebook" id="notebook"></article>
+  </section>
+
   <!-- ホーム -->
   <section id="viewHome">
     <button class="create-bar" id="btnCreate"><span class="plus">＋</span> カードを作成</button>

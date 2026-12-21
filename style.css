@@ -275,3 +275,72 @@ input[type=range] { width: 100%; accent-color: var(--red); }
 .how ol { padding-left: 20px; margin: 10px 0; }
 .how li { margin-bottom: 6px; }
 .how p { margin: 8px 0 0; color: var(--muted); }
+
+/* ---------- タブ（カード／日記） ---------- */
+.main-tabs { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); margin-bottom: 28px; }
+.main-tabs button { border: 0; background: var(--bg); padding: 12px 8px; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; color: var(--ink); line-height: 1.5; transition: .15s; }
+.main-tabs button + button { border-left: 1px solid var(--ink); }
+.main-tabs b { font-size: 13px; letter-spacing: .3em; padding-left: .3em; }
+.main-tabs span { font-size: 10px; color: var(--muted); letter-spacing: .1em; }
+.main-tabs button:hover { background: var(--soft); }
+.main-tabs button.on { background: var(--ink); color: #fff; }
+.main-tabs button.on span { color: #bdbab3; }
+.main-tabs button.on b::after { content: ""; display: block; width: 16px; height: 2px; background: var(--red); margin: 3px auto 0; }
+
+/* ---------- 日記の一覧 ---------- */
+.diary-item { display: grid; grid-template-columns: 64px 1fr auto; gap: 16px; align-items: center; padding: 18px 4px; border-bottom: 1px solid var(--line); cursor: pointer; transition: .15s; }
+.diary-item:hover { background: var(--soft); padding-left: 12px; }
+.diary-item:hover .go { color: var(--red); }
+.d-date { display: flex; flex-direction: column; align-items: center; line-height: 1.25; border-right: 1px solid var(--line); padding-right: 14px; }
+.d-date b { font-size: 28px; font-weight: 800; letter-spacing: 0; }
+.d-date span { font-size: 9px; letter-spacing: .14em; color: var(--muted); white-space: nowrap; }
+.d-date .wd { color: var(--red); font-weight: 800; }
+.d-main { min-width: 0; }
+.d-main h3 { margin: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.d-main p { margin: 2px 0 0; font-size: 13px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.d-meta { font-size: 11px; color: var(--muted); margin-top: 4px; letter-spacing: .06em; }
+.d-meta .badge { margin-left: 8px; }
+.fix-input { border-left: 3px solid var(--red); }
+textarea.fix-input:focus { border-left: 3px solid var(--red); }
+
+/* ---------- ノート（罫線） ---------- */
+.notebook {
+  --lh: 34px;
+  --margin: 56px;
+  margin-top: 16px;
+  background-color: #fffef9;
+  background-image:
+    linear-gradient(90deg, transparent calc(var(--margin) - 1px), rgba(226,35,26,.45) calc(var(--margin) - 1px), rgba(226,35,26,.45) var(--margin), transparent var(--margin)),
+    repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--lh) - 1px), #cfdae6 calc(var(--lh) - 1px), #cfdae6 var(--lh));
+  line-height: var(--lh);
+  padding: var(--lh) 24px calc(var(--lh) * 2) calc(var(--margin) + 16px);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 30px rgba(18,18,18,.07);
+  font-size: 17px;
+  letter-spacing: .01em;
+  min-height: calc(var(--lh) * 16 + 2px);
+}
+.notebook * { line-height: var(--lh); }
+.nb-date { display: flex; align-items: center; gap: 12px; height: var(--lh); font-size: 13px; font-weight: 800; letter-spacing: .14em; }
+.nb-date .wd { color: var(--red); }
+.nb-words { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 11px; }
+.nb-title { margin: 0; font-size: 21px; font-weight: 800; letter-spacing: .02em; }
+.nb-text { white-space: pre-wrap; word-break: break-word; }
+.nb-gap { height: var(--lh); }
+.nb-head { display: flex; justify-content: space-between; align-items: center; height: var(--lh); gap: 8px; }
+.nb-label {
+  display: inline-block; color: var(--red); border: 1.5px solid var(--red); font-size: 12px; font-weight: 800;
+  letter-spacing: .24em; padding: 0 6px 0 9px; line-height: 22px !important; transform: rotate(-2deg);
+}
+.nb-label.note { color: var(--ink); border-color: var(--ink); }
+.nb-tools { display: flex; align-items: center; gap: 8px; }
+.nb-tools .seg { background: var(--bg); }
+.nb-tools .seg button, .nb-tools .icon { line-height: 1.4; }
+.nb-fix ins { color: var(--red); text-decoration: none; font-weight: 600; }
+.nb-fix del { color: #a9a59c; text-decoration: line-through; text-decoration-color: var(--red); text-decoration-thickness: 1.5px; }
+.nb-note { color: var(--text2); font-size: 15px; }
+@media (max-width: 560px) {
+  .notebook { --lh: 32px; --margin: 34px; font-size: 16px; padding-right: 14px; }
+  .diary-item { grid-template-columns: 54px 1fr; }
+  .diary-item .go { display: none; }
+}
