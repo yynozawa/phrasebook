@@ -132,6 +132,58 @@ async function translate(text) {
 }
 
 /* =========================================================
+   発音記号（IPA）：無料辞書 API（dictionaryapi.dev）を単語ごとに引く
+   ========================================================= */
+const IPA_KEY = 'phrasebook.ipa.v1';
+let ipaCache = load(IPA_KEY, {});
+// 辞書の結果がばらつく機能語・短縮形は米音で固定
+const IPA_FIXED = {
+  a: 'ə', an: 'ən', the: 'ðə', i: 'aɪ', you: 'juː', he: 'hiː', she: 'ʃiː', we: 'wiː', they: 'ðeɪ', it: 'ɪt',
+  me: 'miː', my: 'maɪ', your: 'jʊr', to: 'tuː', of: 'əv', and: 'ænd', or: 'ɔːr', for: 'fɔːr', in: 'ɪn', on: 'ɑːn',
+  at: 'æt', is: 'ɪz', are: 'ɑːr', was: 'wʌz', be: 'biː', do: 'duː', that: 'ðæt', with: 'wɪð', what: 'wʌt',
+  "i'm": 'aɪm', "i've": 'aɪv', "i'll": 'aɪl', "i'd": 'aɪd', "you're": 'jʊr', "you've": 'juːv', "you'll": 'juːl',
+  "we're": 'wɪr', "we've": 'wiːv', "we'll": 'wiːl', "they're": 'ðɛr', "they've": 'ðeɪv', "it's": 'ɪts',
+  "that's": 'ðæts', "what's": 'wʌts', "let's": 'lɛts', "there's": 'ðɛrz', "here's": 'hɪrz',
+  "don't": 'doʊnt', "can't": 'kænt', "won't": 'woʊnt', "doesn't": 'ˈdʌzənt', "didn't": 'ˈdɪdənt',
+  "isn't": 'ˈɪzənt', "aren't": 'ɑːrnt', "wasn't": 'ˈwʌzənt', "weren't": 'wɝːnt', "haven't": 'ˈhævənt',
+  "hasn't": 'ˈhæzənt', "couldn't": 'ˈkʊdənt', "wouldn't": 'ˈwʊdənt', "shouldn't": 'ˈʃʊdənt',
+};
+const IPA_SUFFIX = { s: 's', re: 'ɚ', ve: 'v', ll: 'l', d: 'd', m: 'm' };
+
+function pickIpa(entries) {
+  const ph = entries.flatMap((e) => e.phonetics || []).filter((p) => p.text);
+  const t = (ph.find((p) => /-us\.mp3$/.test(p.audio || '')) || ph[0])?.text || entries.find((e) => e.phonetic)?.phonetic || '';
+  return t.replace(/^[/[]|[/\]]$/g, '').trim();
+}
+/** 1語の IPA。見つからなければ ''、通信失敗なら null */
+async function wordIpa(w) {
+  if (IPA_FIXED[w]) return IPA_FIXED[w];
+  if (w in ipaCache) return ipaCache[w];
+  let ipa = '';
+  try {
+    const r = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(w));
+    if (r.ok) ipa = pickIpa(await r.json());
+    else if (r.status !== 404) return null;
+  } catch { return null; }
+  if (!ipa && w.includes("'")) { // 例：John's → 基本形 + 語尾
+    const [base, suf] = w.split("'");
+    const b = base && IPA_SUFFIX[suf] ? await wordIpa(base) : '';
+    if (b) ipa = b + IPA_SUFFIX[suf];
+  }
+  ipaCache[w] = ipa;
+  localStorage.setItem(IPA_KEY, JSON.stringify(ipaCache));
+  return ipa;
+}
+/** 文全体の IPA（例：/naɪs tuː mit juː/）。辞書にない語はそのまま残す */
+async function phraseIpa(text) {
+  const ws = text.toLowerCase().replace(/[’‘]/g, "'").match(/[a-z]+(?:['-][a-z]+)*/g) || [];
+  if (!ws.length) return '';
+  const got = await Promise.all(ws.map(wordIpa));
+  if (got.every((x) => !x)) return '';
+  return '/' + got.map((x, i) => x || ws[i]).join(' ') + '/';
+}
+
+/* =========================================================
    画面遷移
    ========================================================= */
 let currentDeckId = null;
@@ -170,26 +222,52 @@ $('#btnCreate').onclick = () => openCreate(currentDeckId && !$('#viewDeck').hidd
 function openCreate(deckId) {
   createTarget = deckId;
   addedThisTime = [];
-  const sel = $('#appendTo');
-  sel.innerHTML = db.decks.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('') +
-    '<option value="">＋ 新しいデッキを作る</option>';
-  sel.value = deckId && getDeck(deckId) ? deckId : '';
-  sel.onchange = () => { $('#deckName').hidden = sel.value !== ''; };
-  sel.onchange();
+  renderPicks(new Set(deckId && getDeck(deckId) ? [deckId] : []), !db.decks.length);
   $('#deckName').value = '';
   clearInputs();
   renderAdded();
   show('#viewCreate');
   $('#srcText').focus();
 }
-function clearInputs() { $('#srcText').value = ''; $('#jaText').value = ''; $('#noteText').value = ''; }
+/** 保存先のチェックボックス（複数選択可） */
+function renderPicks(checked, newChecked = false) {
+  $('#deckPicks').innerHTML = db.decks.map((d) =>
+    `<label class="pick"><input type="checkbox" value="${d.id}" ${checked.has(d.id) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('') +
+    `<label class="pick new"><input type="checkbox" id="pickNew" ${newChecked ? 'checked' : ''}> ＋ 新しいデッキ</label>`;
+  const upd = () => { $('#deckName').hidden = !$('#pickNew').checked; };
+  $('#pickNew').onchange = () => { upd(); if ($('#pickNew').checked) $('#deckName').focus(); };
+  upd();
+}
+const pickedDeckIds = () => $$('#deckPicks input[value]:checked').map((i) => i.value);
+
+function clearInputs() { ['#srcText', '#ipaText', '#jaText', '#noteText'].forEach((id) => ($(id).value = '')); }
 
 function renderAdded() {
   $('#addedBox').hidden = !addedThisTime.length;
   $('#addedCount').textContent = `${addedThisTime.length} 枚`;
   $('#addedList').innerHTML = addedThisTime.slice().reverse()
-    .map((c) => `<div class="added"><b>${esc(c.en)}</b><span>${esc(c.ja)}</span></div>`).join('');
+    .map(({ card: c, decks }) => `<div class="added"><b>${esc(c.en)}</b>${c.ipa ? `<span class="ipa">${esc(c.ipa)}</span>` : ''}<span>${esc(c.ja)}</span>
+      <span class="decks">→ ${decks.map((d) => esc(d.name)).join('、')}</span></div>`).join('');
 }
+
+/* 発音記号の自動入力 */
+async function fillIpaField(force) {
+  const en = $('#srcText').value.trim();
+  if (!en || (!force && $('#ipaText').value.trim())) return;
+  const ipa = await phraseIpa(en);
+  if ($('#srcText').value.trim() !== en) return; // 取得中に書き換えられた
+  if (ipa) $('#ipaText').value = ipa;
+  else if (force) toast('発音記号が見つかりませんでした');
+}
+$('#btnIpa').onclick = async () => {
+  if (!$('#srcText').value.trim()) return toast('先に英語を入力してください');
+  const btn = $('#btnIpa');
+  btn.disabled = true; btn.textContent = '🔤 取得中…';
+  await fillIpaField(true);
+  btn.disabled = false; btn.textContent = '🔤 発音記号を自動入力';
+};
+$('#srcText').addEventListener('blur', () => fillIpaField(false));
+$('#srcText').addEventListener('input', () => { $('#ipaText').value = ''; });
 
 $('#btnTranslate').onclick = async () => {
   const en = $('#srcText').value.trim();
@@ -205,28 +283,44 @@ $('#btnPreview').onclick = () => speak($('#srcText').value.trim(), 'en');
 $('#btnSaveDeck').onclick = () => {
   const en = $('#srcText').value.trim().replace(/\s*\n\s*/g, ' ');
   if (!en) return toast('英語を入力してください');
-  let deck = getDeck($('#appendTo').value);
-  if (!deck) {
+  const targets = pickedDeckIds().map(getDeck).filter(Boolean);
+  const makeNew = $('#pickNew').checked;
+  if (!targets.length && !makeNew) return toast('保存先のデッキを選んでください');
+  if (makeNew) {
     const name = $('#deckName').value.trim() || `デッキ ${new Date().toLocaleDateString('ja-JP')}`;
-    deck = { id: uid(), name, created: Date.now(), cards: [] };
+    const deck = { id: uid(), name, created: Date.now(), cards: [] };
     db.decks.unshift(deck);
-    // 以降は作ったデッキに続けて追加
-    const sel = $('#appendTo');
-    sel.insertAdjacentHTML('afterbegin', `<option value="${deck.id}">${esc(deck.name)}</option>`);
-    sel.value = deck.id; sel.onchange();
+    targets.unshift(deck);
+    $('#deckName').value = '';
   }
-  if (deck.cards.some((c) => c.en.toLowerCase() === en.toLowerCase())) return toast('同じカードがすでにあります');
-  const card = { id: uid(), en, ja: $('#jaText').value.trim(), note: $('#noteText').value.trim(), kind: guessKind(en), box: 0, due: 0, reps: 0 };
-  deck.cards.push(card);
+  // 以降も同じ保存先（作ったデッキを含む）に続けて追加
+  renderPicks(new Set(targets.map((d) => d.id)));
+
+  const same = (c) => c.en.toLowerCase() === en.toLowerCase();
+  const added = targets.filter((d) => !d.cards.some(same));
+  const skipped = targets.filter((d) => d.cards.some(same));
+  if (!added.length) { save(); return toast('選んだデッキにはすでに同じカードがあります'); }
+
+  const base = { en, ipa: $('#ipaText').value.trim(), ja: $('#jaText').value.trim(), note: $('#noteText').value.trim(), kind: guessKind(en) };
+  // デッキごとに別カード（学習記録はデッキごとに独立）
+  const cards = added.map((d) => { const c = { id: uid(), ...base, box: 0, due: 0, reps: 0 }; d.cards.push(c); return c; });
   save();
-  currentDeckId = createTarget = deck.id;
-  addedThisTime.push(card);
+  currentDeckId = createTarget = added[0].id;
+  const entry = { card: cards[0], decks: added };
+  addedThisTime.push(entry);
   renderAdded();
   clearInputs();
-  toast(`「${deck.name}」に追加しました`);
+  toast(`${added.map((d) => `「${d.name}」`).join('')}に追加しました` + (skipped.length ? `（${skipped.length} 個は重複のためスキップ）` : ''));
   $('#srcText').focus();
+  // 発音記号が空なら裏で取得して全カードに反映
+  if (!base.ipa) phraseIpa(en).then((ipa) => {
+    if (!ipa) return;
+    cards.forEach((c) => { if (!c.ipa) c.ipa = ipa; });
+    save();
+    if (!$('#viewCreate').hidden) renderAdded();
+  });
 };
-['#srcText', '#jaText', '#noteText'].forEach((id) => $(id).addEventListener('keydown', (e) => {
+['#srcText', '#ipaText', '#jaText', '#noteText'].forEach((id) => $(id).addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#btnSaveDeck').click(); }
 }));
 
@@ -238,6 +332,7 @@ function renderDeck() {
   $('#deckTitle').textContent = '📚 ' + d.name;
   $('#deckDue').textContent = d.cards.filter((c) => isDue(c)).length;
   $('#cardCount').textContent = `${d.cards.length} 枚`;
+  $('#btnFillIpa').hidden = !d.cards.some((c) => !c.ipa);
   $$('#direction button').forEach((b) => b.classList.toggle('on', b.dataset.dir === settings.dir));
   $('#optShuffle').checked = settings.shuffle;
   $('#cardTable').innerHTML = d.cards.map((c) => `
@@ -245,6 +340,7 @@ function renderDeck() {
       <button class="icon say" title="再生">▶</button>
       <div>
         <div class="t-en" contenteditable="plaintext-only" spellcheck="false">${esc(c.en)}</div>
+        <div class="t-ipa" contenteditable="plaintext-only" spellcheck="false" data-ph="発音記号を追加">${esc(c.ipa)}</div>
         <div class="t-ja" contenteditable="plaintext-only" data-ph="訳を追加">${esc(c.ja) || '<span class="hint">（クリックして訳を追加）</span>'}</div>
         ${c.note ? `<div class="hint">${esc(c.note)}</div>` : ''}
         ${c.alts?.length ? `<div class="hint">💬 言い替え ${c.alts.length} 件</div>` : ''}
@@ -259,7 +355,14 @@ function renderDeck() {
     const c = d.cards.find((x) => x.id === row.dataset.id);
     row.querySelector('.say').onclick = () => speak(c.en, 'en');
     const en = row.querySelector('.t-en'), ja = row.querySelector('.t-ja');
-    en.onblur = () => { const v = en.textContent.trim(); if (v && v !== c.en) { c.en = v; save(); } };
+    const ipa = row.querySelector('.t-ipa');
+    en.onblur = () => {
+      const v = en.textContent.trim();
+      if (!v || v === c.en) return;
+      c.en = v; c.ipa = ''; ipa.textContent = ''; save();
+      phraseIpa(v).then((x) => { if (x && c.en === v && !c.ipa) { c.ipa = x; save(); ipa.textContent = x; } });
+    };
+    ipa.onblur = () => { const v = ipa.textContent.trim(); if (v !== (c.ipa || '')) { c.ipa = v; save(); } };
     ja.onfocus = () => { if (!c.ja) ja.textContent = ''; };
     ja.onblur = () => { c.ja = ja.textContent.trim(); save(); if (!c.ja) ja.innerHTML = '<span class="hint">（クリックして訳を追加）</span>'; };
     row.querySelector('.t-split').onclick = () => openTool(c, 'split');
@@ -278,6 +381,22 @@ function levelLabel(c) {
 $$('#direction button').forEach((b) => (b.onclick = () => { settings.dir = b.dataset.dir; saveSettings(); renderDeck(); }));
 $('#optShuffle').onchange = (e) => { settings.shuffle = e.target.checked; saveSettings(); };
 $('#btnAddMore').onclick = () => openCreate(currentDeckId);
+$('#btnFillIpa').onclick = async () => {
+  const d = getDeck(currentDeckId);
+  const todo = d.cards.filter((c) => !c.ipa);
+  const btn = $('#btnFillIpa');
+  btn.disabled = true;
+  let n = 0;
+  for (let i = 0; i < todo.length; i += 4) { // 4枚ずつ取得
+    btn.textContent = `🔤 取得中… ${i}/${todo.length}`;
+    const got = await Promise.all(todo.slice(i, i + 4).map((c) => phraseIpa(c.en)));
+    got.forEach((x, k) => { if (x) { todo[i + k].ipa = x; n++; } });
+  }
+  save();
+  btn.disabled = false; btn.textContent = '🔤 発音記号を取得';
+  toast(`${n} 枚に発音記号を付けました` + (n < todo.length ? `（${todo.length - n} 枚は見つからず）` : ''));
+  if (getDeck(currentDeckId) === d && !$('#viewDeck').hidden) renderDeck();
+};
 $('#btnDeleteDeck').onclick = () => {
   const d = getDeck(currentDeckId);
   if (!confirm(`デッキ「${d.name}」（${d.cards.length}枚）を削除しますか？元に戻せません。`)) return;
@@ -332,6 +451,8 @@ function showCard() {
   $('#kind').textContent = c.kind === 'word' ? '単語' : 'フレーズ';
   $('#front').textContent = en ? c.en : c.ja;
   $('#answer').textContent = en ? (c.ja || '（訳が未登録です）') : c.en;
+  $('#frontIpa').textContent = en ? c.ipa || '' : '';
+  $('#answerIpa').textContent = en ? '' : c.ipa || '';
   $('#note').textContent = c.note || '';
   $('.card-tools').hidden = false;
   $('#back').hidden = true;
@@ -377,6 +498,7 @@ function finishStudy() {
   $('#kind').textContent = '';
   $('#front').textContent = '🎉 おつかれさまでした！';
   $('#answer').textContent = `${S.total} 枚を学習しました`;
+  $('#frontIpa').textContent = $('#answerIpa').textContent = '';
   $('#note').textContent = '';
   $('#back').hidden = false;
   $('#flashHint').hidden = true;
@@ -432,6 +554,7 @@ async function runAuto() {
     $('#autoPos').textContent = `${A.idx + 1} / ${A.cards.length}`;
     $('#autoBar').style.width = ((A.idx + 1) / A.cards.length) * 100 + '%';
     $('#autoFront').textContent = c.en;
+    $('#autoIpa').textContent = c.ipa || '';
     $('#autoBack').textContent = hide ? '' : c.ja;
 
     for (let r = 0; r < repeat && alive(); r++) {
@@ -551,8 +674,10 @@ $('#splitAdd').onclick = () => {
 };
 function addCardTo(deck, { en, ja = '', note = '', parentId }) {
   if (deck.cards.some((c) => c.en.toLowerCase() === en.toLowerCase())) { toast('同じカードがすでにあります'); return false; }
-  deck.cards.push({ id: uid(), en, ja, note, kind: guessKind(en), parentId, box: 0, due: 0, reps: 0 });
+  const card = { id: uid(), en, ipa: '', ja, note, kind: guessKind(en), parentId, box: 0, due: 0, reps: 0 };
+  deck.cards.push(card);
   save();
+  phraseIpa(en).then((x) => { if (x) { card.ipa = x; save(); } });
   toast(`「${deck.name}」に追加しました`);
   return true;
 }

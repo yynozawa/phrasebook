@@ -48,12 +48,18 @@
         <button class="btn ghost sm" data-back>← 戻る</button>
       </div>
 
-      <label class="lbl">保存先</label>
-      <select id="appendTo" class="input"></select>
+      <label class="lbl">保存先 <span class="muted">（複数選べます）</span></label>
+      <div id="deckPicks" class="deck-picks"></div>
       <input id="deckName" class="input mt-s" placeholder="新しいデッキ名（例：TOEIC Part 3 / 洋書 Chapter 1）">
 
       <label class="lbl">英語（この入力がそのまま1枚のカードになります）</label>
       <textarea id="srcText" class="input" rows="3" placeholder="例：I'm looking forward to working with you."></textarea>
+
+      <div class="panel-head mt-s">
+        <label class="lbl">発音記号（空欄なら追加時に自動入力）</label>
+        <button class="btn ghost sm" id="btnIpa" title="無料辞書API(dictionaryapi.dev)から発音記号を取得します">🔤 発音記号を自動入力</button>
+      </div>
+      <input id="ipaText" class="input ipa-input" placeholder="例：/aɪm ˈlʊkɪŋ ˈfɔːrwərd/">
 
       <div class="panel-head mt-s">
         <label class="lbl">日本語訳（任意）</label>
@@ -100,6 +106,7 @@
       <div class="panel-head mt">
         <h3>カード一覧 <span class="muted" id="cardCount"></span></h3>
         <div class="row gap-s">
+          <button class="btn ghost sm" id="btnFillIpa" hidden>🔤 発音記号を取得</button>
           <button class="btn ghost sm" id="btnAddMore">＋ カードを追加</button>
           <button class="btn ghost sm danger" id="btnDeleteDeck">デッキ削除</button>
         </div>
@@ -129,9 +136,11 @@
       </div>
       <div class="kind" id="kind"></div>
       <div class="front" id="front"></div>
+      <div class="ipa" id="frontIpa"></div>
       <div class="back" id="back" hidden>
         <div class="divider"></div>
         <div class="answer" id="answer"></div>
+        <div class="ipa" id="answerIpa"></div>
         <div class="note" id="note"></div>
         <div class="card-tools">
           <button class="chip" id="studySplit">✂ 分ける</button>
@@ -164,6 +173,7 @@
     <div class="flash auto">
       <div class="kind" id="autoStage"></div>
       <div class="front" id="autoFront"></div>
+      <div class="ipa" id="autoIpa"></div>
       <div class="answer" id="autoBack"></div>
     </div>
     <div class="auto-opts">
