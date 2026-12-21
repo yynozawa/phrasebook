@@ -23,7 +23,7 @@
     </div>
     <div class="top-actions">
       <button class="btn ghost sm" id="btnSettings">⚙ 音声設定</button>
-      <button class="btn ghost sm" id="btnBackup">💾 バックアップ</button>
+      <button class="btn ghost sm sync-dot off" id="syncDot">☁ 同期オフ</button>
     </div>
   </header>
 
@@ -271,19 +271,17 @@
     <div class="cloud-box">
       <label class="lbl">ネイティブ音声（Google Cloud・無料枠内で利用）</label>
       <label class="chk"><input type="checkbox" id="cloudOn"> 英語をネイティブ音声で読む</label>
-      <input id="cloudKey" class="input mt-s" type="password" autocomplete="off" spellcheck="false" placeholder="Google Cloud の API キーを貼り付け">
       <select id="cloudVoice" class="input mt-s"></select>
       <div class="hint mt-s" id="cloudStatus"></div>
       <details class="how">
-        <summary>API キーの取り方</summary>
+        <summary>使えるようにする手順</summary>
         <ol>
-          <li><b>console.cloud.google.com</b> を開いてプロジェクトを作成します。請求先アカウント（カード）の登録が必要ですが、無料枠内なら請求はありません。</li>
-          <li>「API とサービス → ライブラリ」で <b>Cloud Text-to-Speech API</b> を有効にします。</li>
-          <li>「API とサービス → 認証情報 → 認証情報を作成 → API キー」でキーを作ります。</li>
-          <li>キーの編集画面で、<b>API の制限</b>を「Cloud Text-to-Speech API」だけに、<b>ウェブサイトの制限</b>をこのアプリの URL だけにします（他人に使われないように）。</li>
-          <li>キーをこの欄に貼り付け、声を選んで「テスト再生」を押します。</li>
+          <li>先に「☁ 同期」でこの端末をクラウドにつなぎます。</li>
+          <li>Google Cloud で作った API キーを、Vercel の環境変数 <b>GOOGLE_TTS_KEY</b> に入れます（キーはサーバーにだけ置かれ、端末には入りません）。</li>
+          <li>Google Cloud のキーの制限は、<b>API の制限</b>を「Cloud Text-to-Speech API」だけにし、<b>アプリケーションの制限は「なし」</b>にします（サーバーから使うため）。</li>
+          <li>「英語をネイティブ音声で読む」にチェックし、声を選んで「テスト再生」を押します。</li>
         </ol>
-        <p>このアプリは月 90 万文字（無料枠 100 万文字）で自動的にブラウザの音声に切り替えます。一度読んだ文は端末に保存されるので、何度聞いても文字数は増えません。念のため Google Cloud の「予算とアラート」で 1 円の予算アラートを設定しておくと安心です。</p>
+        <p>文字数はサーバーで iPhone・iPad・PC を合わせて数え、月 90 万文字（無料枠 100 万文字）を超えそうになるとブラウザの音声に切り替えます。一度読んだ文は端末に保存されるので、何度聞いても文字数は増えません。</p>
       </details>
     </div>
   </div>
@@ -292,8 +290,20 @@
 <!-- バックアップ -->
 <div class="modal" id="backupModal" hidden>
   <div class="modal-box">
-    <div class="study-head"><h3>バックアップ</h3><button class="x" data-close>✕</button></div>
-    <p class="hint">データはこのブラウザ内（localStorage）に保存されています。別の端末へ移すときはファイルに書き出してください。</p>
+    <div class="study-head"><h3>同期・バックアップ</h3><button class="x" data-close>✕</button></div>
+
+    <label class="lbl">クラウド同期（iPhone・iPad・PC で同じデータ）</label>
+    <p class="hint">カード・日記・音声の設定をクラウドに保存し、どの端末で開いても同じ内容になります。各端末で一度だけパスワードを入れてください。</p>
+    <input id="syncPw" class="input" type="password" autocomplete="current-password" placeholder="Vercel に設定したパスワード（APP_PASSWORD）">
+    <div class="row gap">
+      <button class="btn primary sm" id="syncConnect">つなぐ</button>
+      <button class="btn primary sm" id="syncNow" hidden>今すぐ同期</button>
+      <button class="btn ghost sm" id="syncOff" hidden>この端末の同期を解除</button>
+    </div>
+    <div class="sync-info" id="syncInfo"></div>
+
+    <label class="lbl">ファイルにバックアップ</label>
+    <p class="hint">念のための控えです。書き出したファイルは読み込みで戻せます。</p>
     <div class="row gap">
       <button class="btn primary" id="btnExport">⬇ 書き出し (JSON)</button>
       <label class="btn ghost">⬆ 読み込み<input type="file" id="importFile" accept=".json" hidden></label>

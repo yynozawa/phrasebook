@@ -11,15 +11,207 @@ const INTERVALS = [0, 1, 3, 7, 14, 30, 60, 120]; // 箱ごとの復習間隔（�
 let db = load(STORE_KEY, { decks: [] });
 db.diary ||= [];
 let settings = Object.assign(
-  { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true, cloudOn: false, cloudKey: '', cloudVoice: '' },
+  { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true, cloudOn: false, cloudVoice: '' },
   load(SETTINGS_KEY, {})
 );
 
 function load(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch { return fallback; }
 }
-function save() { localStorage.setItem(STORE_KEY, JSON.stringify(db)); }
-function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
+delete settings.cloudKey; // 旧版：キーは端末に置かず、サーバーの環境変数へ移しました
+db.deleted ||= {};
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(db)); markDirty(); }
+function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); markDirty(); }
+/** 削除したものを記録（他の端末と合わせるときに復活させないため） */
+function markDeleted(...ids) {
+  const now = Date.now();
+  ids.forEach((id) => (db.deleted[id] = now));
+  for (const [id, t] of Object.entries(db.deleted)) if (now - t > 180 * 86400000) delete db.deleted[id];
+}
+
+/* =========================================================
+   クラウド同期（Vercel の /api/data）
+   iPhone・iPad・PC で同じデータを使う。この端末にも控えを置くので、
+   電波がないときも使え、つながったときに送る。
+   ========================================================= */
+const SYNC_KEY = 'phrasebook.sync.v1';
+const SYNCED_PREFS = ['rate', 'volume', 'autoVoice', 'dir', 'shuffle', 'cloudOn', 'cloudVoice']; // 端末ごとの声（voiceEn/Ja）は除く
+let sync = Object.assign({ pw: '', version: 0, dirty: false, at: 0 }, load(SYNC_KEY, {}));
+const saveSync = () => localStorage.setItem(SYNC_KEY, JSON.stringify(sync));
+let pushTimer = null, syncing = false, syncState = 'off', syncError = '', pendingRemote = null;
+
+function api(path, opt = {}) {
+  return fetch(path, { ...opt, headers: { 'Content-Type': 'application/json', 'X-App-Password': sync.pw, ...(opt.headers || {}) } });
+}
+const pickPrefs = () => Object.fromEntries(SYNCED_PREFS.map((k) => [k, settings[k]]));
+const snapshot = () => ({ decks: db.decks, diary: db.diary, deleted: db.deleted, prefs: pickPrefs() });
+
+function markDirty() {
+  if (!sync.pw) return;
+  sync.dirty = true; saveSync();
+  setSyncState('pending');
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(push, 1200);
+}
+
+function setSyncState(state, err = '') {
+  syncState = state; syncError = err;
+  const dot = $('#syncDot');
+  if (dot) {
+    const label = { off: '☁ 同期オフ', pending: '☁ 未送信', syncing: '☁ 同期中…', ok: '☁ 同期済み', error: '☁ 同期エラー', auth: '☁ 要パスワード' }[state];
+    dot.textContent = label;
+    dot.className = 'btn ghost sm sync-dot ' + state;
+  }
+  renderSyncInfo();
+}
+
+/** 2つのデータを合わせる。同じものは「学習が進んでいる方／新しい方」、片方で削除したものは削除 */
+function mergeData(remote, local) {
+  const deleted = { ...(remote.deleted || {}), ...(local.deleted || {}) };
+  const alive = (x) => x && !deleted[x.id];
+  const rDecks = new Map((remote.decks || []).map((d) => [d.id, d]));
+  const decks = [];
+  for (const ld of local.decks || []) {
+    const rd = rDecks.get(ld.id);
+    if (rd) {
+      const rCards = new Map(rd.cards.map((c) => [c.id, c]));
+      const lIds = new Set(ld.cards.map((c) => c.id));
+      ld.cards = ld.cards.map((c) => { const r = rCards.get(c.id); return r && (r.reps || 0) > (c.reps || 0) ? r : c; })
+        .concat(rd.cards.filter((c) => !lIds.has(c.id)));
+      rDecks.delete(ld.id);
+    }
+    ld.cards = ld.cards.filter(alive);
+    decks.push(ld);
+  }
+  decks.push(...rDecks.values());
+  const diary = new Map();
+  for (const e of [...(remote.diary || []), ...(local.diary || [])]) {
+    const cur = diary.get(e.id);
+    if (!cur || (e.updated || 0) >= (cur.updated || 0)) diary.set(e.id, e);
+  }
+  return { decks: decks.filter(alive), diary: [...diary.values()].filter(alive), deleted, prefs: local.prefs || remote.prefs || {} };
+}
+
+// 学習中・入力中に中身を入れ替えると困るので、そのときは後回し
+const busy = () => !!(S || A || T) || !$('#viewCreate').hidden || !$('#viewDiaryEdit').hidden;
+
+function applyData(data, version) {
+  db.decks = data.decks || [];
+  db.diary = data.diary || [];
+  db.deleted = data.deleted || {};
+  Object.assign(settings, data.prefs || {});
+  localStorage.setItem(STORE_KEY, JSON.stringify(db));
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  sync.version = version; saveSync();
+  pendingRemote = null;
+  // 今の画面を描き直す
+  if (!$('#viewHome').hidden) renderHome();
+  if (!$('#viewDeck').hidden) renderDeck();
+  if (!$('#viewDiary').hidden) renderDiaryList();
+  if (!$('#viewDiaryRead').hidden) renderNotebook();
+}
+function applyPending() { if (pendingRemote && !busy()) applyData(pendingRemote.data, pendingRemote.version); }
+
+async function push() {
+  if (!sync.pw) return;
+  if (syncing) { clearTimeout(pushTimer); pushTimer = setTimeout(push, 800); return; }
+  syncing = true; setSyncState('syncing');
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await api('/api/data', { method: 'PUT', body: JSON.stringify({ baseVersion: sync.version, data: snapshot() }) });
+      if (r.status === 401) { setSyncState('auth', 'パスワードが違います'); return; }
+      if (r.status === 409) { // 他の端末が先に保存していた → 合わせてから送り直す
+        const cur = await r.json();
+        const merged = mergeData(cur.data || { decks: [] }, snapshot());
+        db.decks = merged.decks; db.diary = merged.diary; db.deleted = merged.deleted;
+        localStorage.setItem(STORE_KEY, JSON.stringify(db));
+        sync.version = cur.version;
+        continue;
+      }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      sync.version = j.version; sync.dirty = false; sync.at = Date.now(); saveSync();
+      setSyncState('ok');
+      if (!$('#viewHome').hidden) renderHome();
+      return;
+    }
+    throw new Error('他の端末と同時に保存が続いたため、あとで送り直します');
+  } catch (e) {
+    setSyncState('error', e.message === 'Failed to fetch' ? 'オフラインです（つながったら送ります）' : e.message);
+  } finally { syncing = false; }
+}
+
+async function pull() {
+  if (!sync.pw || syncing) return;
+  if (sync.dirty) return push();
+  setSyncState('syncing');
+  try {
+    const r = await api('/api/data');
+    if (r.status === 401) return setSyncState('auth', 'パスワードが違います');
+    const cur = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(cur.error || 'HTTP ' + r.status);
+    if (!cur.data) { sync.version = cur.version; sync.dirty = true; saveSync(); return push(); } // クラウドが空 → この端末のデータを送る
+    if (cur.version !== sync.version) {
+      if (busy()) pendingRemote = cur; else applyData(cur.data, cur.version);
+    }
+    sync.at = Date.now(); saveSync();
+    setSyncState('ok');
+  } catch (e) {
+    setSyncState('error', e.message === 'Failed to fetch' ? 'オフラインです' : e.message);
+  }
+}
+
+/** この端末をクラウドにつなぐ（初回） */
+async function connectSync(pw) {
+  sync = { pw, version: 0, dirty: false, at: 0 };
+  setSyncState('syncing');
+  try {
+    const r = await api('/api/data');
+    if (r.status === 401) { sync.pw = ''; saveSync(); return setSyncState('off', 'パスワードが違います'); }
+    const cur = await r.json().catch(() => ({}));
+    if (!r.ok) { sync.pw = ''; saveSync(); return setSyncState('off', cur.error || 'HTTP ' + r.status); }
+    saveSync();
+    if (!cur.data) { sync.dirty = true; saveSync(); await push(); return toast('この端末のデータをクラウドに保存しました'); }
+    // クラウドにデータがある：この端末にあるのが手つかずのサンプルだけなら、クラウドの方を使う
+    const onlySample = !db.diary.length && db.decks.every((d) => d.name.startsWith('サンプル') && d.cards.every((c) => !c.reps));
+    if (onlySample || !confirm('クラウドにデータがあります。\nこの端末のデータも合わせて残しますか？\n\nOK：両方を合わせる\nキャンセル：クラウドのデータだけを使う')) {
+      applyData(cur.data, cur.version);
+      setSyncState('ok');
+      toast('クラウドのデータを読み込みました');
+    } else {
+      const merged = mergeData(cur.data, snapshot());
+      db.decks = merged.decks; db.diary = merged.diary; db.deleted = merged.deleted;
+      localStorage.setItem(STORE_KEY, JSON.stringify(db));
+      sync.version = cur.version; sync.dirty = true; saveSync();
+      await push();
+      applyData(snapshot(), sync.version);
+      toast('この端末とクラウドのデータを合わせました');
+    }
+  } catch (e) {
+    sync.pw = ''; saveSync();
+    setSyncState('off', e.message === 'Failed to fetch' ? 'サーバーにつながりません' : e.message);
+  }
+}
+function disconnectSync() {
+  sync = { pw: '', version: 0, dirty: false, at: 0 }; saveSync();
+  setSyncState('off');
+  toast('この端末の同期を解除しました（データはこの端末に残ります）');
+}
+function renderSyncInfo() {
+  const box = $('#syncInfo');
+  if (!box) return;
+  const on = !!sync.pw;
+  $('#syncPw').hidden = on; $('#syncConnect').hidden = on;
+  $('#syncNow').hidden = !on; $('#syncOff').hidden = !on;
+  const when = sync.at ? new Date(sync.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+  box.innerHTML = on
+    ? `<b>${{ ok: '✅ 同期しています', pending: '⏳ 送信待ち', syncing: '🔄 同期中…', error: '⚠ 同期できませんでした', auth: '⚠ パスワードを確認してください' }[syncState] || ''}</b>
+       <div>最後に同期：${when}</div>${syncError ? `<div class="err">${esc(syncError)}</div>` : ''}`
+    : `<div>この端末はまだクラウドにつながっていません。</div>${syncError ? `<div class="err">${esc(syncError)}</div>` : ''}`;
+}
+// アプリに戻ってきたら最新を取りにいく
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
+window.addEventListener('online', () => (sync.dirty ? push() : pull()));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 const $ = (s) => document.querySelector(s);
@@ -104,17 +296,14 @@ function updateVoiceInfo() {
 }
 
 /* ---------- ネイティブ音声（Google Cloud Text-to-Speech） ----------
-   ・APIキーはこの端末の localStorage にだけ保存
+   ・Google のキーはサーバー（Vercel の環境変数）にだけ置き、/api/tts が中継する
+   ・今月の文字数はサーバーで iPhone・iPad・PC 合わせて数え、上限を超えそうなら断る
    ・一度作った音声は IndexedDB に保存し、2回目以降は通信なし（＝無料）
    ・速度は再生側で変えるので、同じ文は1回しか作らない
-   ・月の文字数が上限を超えそうならブラウザの音声に切り替え（無料枠 100万文字に余裕を持たせる） */
-const TTS_API = 'https://texttospeech.googleapis.com/v1';
-const FREE_CAP = 900000;
-const USAGE_KEY = 'phrasebook.ttsUsage.v1';
-const thisMonth = () => new Date().toISOString().slice(0, 7);
-function ttsUsage() { const u = load(USAGE_KEY, {}); return u.month === thisMonth() ? u : { month: thisMonth(), chars: 0 }; }
-function addTtsUsage(n) { const u = ttsUsage(); u.chars += n; localStorage.setItem(USAGE_KEY, JSON.stringify(u)); }
-const cloudReady = () => !!(settings.cloudOn && settings.cloudKey && settings.cloudVoice);
+   ・上限に近いときや通信できないときはブラウザの音声に切り替え */
+localStorage.removeItem('phrasebook.ttsUsage.v1'); // 旧版の端末ごとの文字数
+let ttsUsed = null, ttsCap = 900000;
+const cloudReady = () => !!(settings.cloudOn && settings.cloudVoice && sync.pw);
 
 let idbP;
 function idb() {
@@ -141,19 +330,10 @@ async function cloudAudio(text) {
   const cacheKey = voice + '|' + text;
   const hit = await idbGet(cacheKey);
   if (hit) return hit;
-  if (ttsUsage().chars + text.length > FREE_CAP) throw new Error('cap');
-  const r = await fetch(`${TTS_API}/text:synthesize`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': settings.cloudKey },
-    body: JSON.stringify({
-      input: { text },
-      voice: { languageCode: voice.split('-').slice(0, 2).join('-'), name: voice },
-      audioConfig: { audioEncoding: 'MP3' },
-    }),
-  });
+  const r = await api('/api/tts', { method: 'POST', body: JSON.stringify({ text, voice }) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
-  addTtsUsage(text.length);
+  if (j.used != null) { ttsUsed = j.used; ttsCap = j.cap; }
+  if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
   const blob = new Blob([Uint8Array.from(atob(j.audioContent), (c) => c.charCodeAt(0))], { type: 'audio/mpeg' });
   idbPut(cacheKey, blob);
   return blob;
@@ -310,6 +490,7 @@ function show(view) {
   $('#mainTabs').hidden = !['#viewHome', '#viewDiary'].includes(view);
   $$('#mainTabs button').forEach((b) => b.classList.toggle('on', (b.dataset.tab === 'diary') === view.startsWith('#viewDiary')));
   window.scrollTo(0, 0);
+  applyPending();
   if (view === '#viewHome') renderHome();
   if (view === '#viewDeck') renderDeck();
   if (view === '#viewDiary') renderDiaryList();
@@ -492,7 +673,7 @@ function renderDeck() {
     row.querySelector('.t-alts').onclick = () => openTool(c, 'alts');
     row.querySelector('.del').onclick = () => {
       if (!confirm('このカードを削除しますか？')) return;
-      d.cards = d.cards.filter((x) => x !== c); save(); renderDeck();
+      markDeleted(c.id); d.cards = d.cards.filter((x) => x !== c); save(); renderDeck();
     };
   });
 }
@@ -523,7 +704,7 @@ $('#btnFillIpa').onclick = async () => {
 $('#btnDeleteDeck').onclick = () => {
   const d = getDeck(currentDeckId);
   if (!confirm(`デッキ「${d.name}」（${d.cards.length}枚）を削除しますか？元に戻せません。`)) return;
-  db.decks = db.decks.filter((x) => x !== d); save(); currentDeckId = null; show('#viewHome');
+  markDeleted(d.id, ...d.cards.map((c) => c.id)); db.decks = db.decks.filter((x) => x !== d); save(); currentDeckId = null; show('#viewHome');
 };
 
 const shuffled = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -635,6 +816,7 @@ function closeStudy() {
   stopSpeech();
   $('#studyModal').hidden = true;
   S = null;
+  applyPending();
   if (!$('#viewDeck').hidden) renderDeck(); else renderHome();
 }
 function updateAutoVoiceChip() {
@@ -1012,7 +1194,7 @@ $('#dDelete').onclick = () => {
   const e = getEntry(diaryId);
   if (!e || !confirm(`${e.date} の日記を削除しますか？元に戻せません。`)) return;
   stopSpeech();
-  db.diary = db.diary.filter((x) => x !== e); save(); diaryId = null; show('#viewDiary');
+  markDeleted(e.id); db.diary = db.diary.filter((x) => x !== e); save(); diaryId = null; show('#viewDiary');
 };
 
 /* =========================================================
@@ -1042,29 +1224,28 @@ document.addEventListener('keydown', (e) => {
 $('#btnSettings').onclick = () => {
   loadVoices();
   $('#cloudOn').checked = !!settings.cloudOn;
-  $('#cloudKey').value = settings.cloudKey || '';
-  if (!settings.cloudKey || !$('#cloudVoice').options.length || $('#cloudVoice').value !== settings.cloudVoice) loadCloudVoices();
+  loadCloudVoices();
   updateCloudStatus();
   $('#settingsModal').hidden = false;
 };
 
-/* ネイティブ音声の設定 */
+/* ネイティブ音声の設定（声の一覧と今月の使用量はサーバーから） */
 const REGION = { US: '米国', GB: '英国', AU: '豪州', IN: 'インド' };
 async function loadCloudVoices() {
   const sel = $('#cloudVoice');
-  if (!settings.cloudKey) { sel.innerHTML = '<option value="">（API キーを入れると声を選べます）</option>'; return updateCloudStatus(); }
+  if (!sync.pw) { sel.innerHTML = '<option value="">（先に「☁ 同期」でクラウドにつないでください）</option>'; return updateCloudStatus(); }
   sel.innerHTML = '<option value="">読み込み中…</option>';
   try {
-    const r = await fetch(`${TTS_API}/voices`, { headers: { 'X-Goog-Api-Key': settings.cloudKey } });
+    const r = await api('/api/tts?voices=1');
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+    if (j.used != null) { ttsUsed = j.used; ttsCap = j.cap; }
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
     const rank = (n) => (/Chirp3-HD/.test(n) ? 0 : 1) * 10 + (/^en-US/.test(n) ? 0 : /^en-GB/.test(n) ? 1 : 2);
-    const list = (j.voices || []).filter((v) => /^en-(US|GB|AU)-(Chirp3-HD|Neural2)-/.test(v.name))
-      .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+    const list = (j.voices || []).sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
     if (!list.length) throw new Error('英語の声が見つかりません');
     sel.innerHTML = list.map((v) => {
       const [, region, type, who] = v.name.match(/^en-(\w+)-(Chirp3-HD|Neural2)-(.+)$/);
-      const g = v.ssmlGender === 'FEMALE' ? '女性' : v.ssmlGender === 'MALE' ? '男性' : '';
+      const g = v.gender === 'FEMALE' ? '女性' : v.gender === 'MALE' ? '男性' : '';
       return `<option value="${esc(v.name)}">${type === 'Chirp3-HD' ? '★ ' : ''}${esc(who)}（${g}）— ${REGION[region] || region}・${type === 'Chirp3-HD' ? 'Chirp 3 HD' : 'Neural2'}</option>`;
     }).join('');
     if (!list.some((v) => v.name === settings.cloudVoice)) {
@@ -1075,26 +1256,33 @@ async function loadCloudVoices() {
     updateCloudStatus();
   } catch (e) {
     sel.innerHTML = '<option value="">（声を読み込めませんでした）</option>';
-    updateCloudStatus('⚠ API キーを確認してください：' + e.message);
+    updateCloudStatus('⚠ ' + (e.message === 'Failed to fetch' ? 'サーバーにつながりません' : e.message));
   }
 }
 async function updateCloudStatus(err) {
   const box = $('#cloudStatus');
   if (err) { box.textContent = err; return; }
-  const u = ttsUsage().chars;
   const n = await idbCount();
-  box.textContent = (cloudReady() ? '✅ ネイティブ音声を使っています。' : settings.cloudOn ? '⚠ API キーと声を設定してください。' : '')
-    + ` 今月の使用量 ${u.toLocaleString()} / ${FREE_CAP.toLocaleString()} 文字 ・ 保存済みの音声 ${n} 件（再生は無料）`;
+  const usage = ttsUsed == null ? '' : ` 今月の使用量 ${ttsUsed.toLocaleString()} / ${ttsCap.toLocaleString()} 文字（iPhone・iPad・PC の合計）・`;
+  box.textContent = (cloudReady() ? '✅ ネイティブ音声を使っています。' : settings.cloudOn && !sync.pw ? '⚠ 「☁ 同期」でクラウドにつなぐと使えます。' : '')
+    + usage + ` この端末に保存済みの音声 ${n} 件（再生は無料）`;
   updateVoiceInfo();
 }
-$('#cloudOn').onchange = (e) => { settings.cloudOn = e.target.checked; saveSettings(); updateCloudStatus(); };
-$('#cloudKey').onchange = (e) => {
-  settings.cloudKey = e.target.value.trim();
-  if (settings.cloudKey && !settings.cloudOn) { settings.cloudOn = true; $('#cloudOn').checked = true; }
-  saveSettings(); loadCloudVoices();
-};
+$('#cloudOn').onchange = (e) => { settings.cloudOn = e.target.checked; saveSettings(); updateCloudStatus(); if (e.target.checked && !$('#cloudVoice').value) loadCloudVoices(); };
 $('#cloudVoice').onchange = (e) => { settings.cloudVoice = e.target.value; saveSettings(); updateCloudStatus(); };
-$('#btnBackup').onclick = () => ($('#backupModal').hidden = false);
+$('#syncDot').onclick = () => { $('#syncPw').value = ''; renderSyncInfo(); $('#backupModal').hidden = false; };
+$('#syncConnect').onclick = async () => {
+  const pw = $('#syncPw').value;
+  if (!pw) return toast('パスワードを入れてください');
+  const btn = $('#syncConnect');
+  btn.disabled = true;
+  await connectSync(pw);
+  btn.disabled = false;
+  if (sync.pw) { $('#syncPw').value = ''; if (settings.cloudOn) loadCloudVoices(); }
+};
+$('#syncPw').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) $('#syncConnect').click(); });
+$('#syncNow').onclick = () => (sync.dirty ? push() : pull());
+$('#syncOff').onclick = () => { if (confirm('この端末の同期を解除しますか？（データはこの端末に残ります）')) disconnectSync(); };
 $$('[data-close]').forEach((b) => (b.onclick = () => (b.closest('.modal').hidden = true)));
 $$('.modal').forEach((m) => m.addEventListener('click', (e) => {
   if (e.target === m && (m.id === 'settingsModal' || m.id === 'backupModal')) m.hidden = true;
@@ -1166,3 +1354,5 @@ if (!db.decks.length && !localStorage.getItem(STORE_KEY + '.seeded')) {
   localStorage.setItem(STORE_KEY + '.seeded', '1');
 }
 show('#viewHome');
+setSyncState(sync.pw ? (sync.dirty ? 'pending' : 'ok') : 'off');
+pull();

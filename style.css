@@ -344,3 +344,11 @@ textarea.fix-input:focus { border-left: 3px solid var(--red); }
   .diary-item { grid-template-columns: 54px 1fr; }
   .diary-item .go { display: none; }
 }
+
+/* ---------- 同期 ---------- */
+.sync-dot.ok { color: var(--ink); }
+.sync-dot.off { color: var(--muted); }
+.sync-dot.pending, .sync-dot.syncing { color: var(--muted); }
+.sync-dot.error, .sync-dot.auth { color: var(--red); }
+.sync-info { margin-top: 14px; padding: 12px 14px; background: var(--soft); border-left: 3px solid var(--ink); font-size: 13px; }
+.sync-info .err { color: var(--red); margin-top: 4px; }
