@@ -204,6 +204,9 @@ input[type=checkbox] { accent-color: var(--red); }
 
 .auto-opts { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 18px 0; font-size: 12px; }
 .auto-opts select { font: inherit; border: 1px solid var(--ink); border-radius: 0; padding: 2px 4px; background: var(--bg); color: var(--ink); }
+.auto-opts .gap-ctl { display: flex; align-items: center; gap: 8px; flex-basis: 100%; }
+.auto-opts .gap-ctl input[type=range] { flex: 1; width: auto; }
+.auto-opts .gap-ctl output { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
 .speaking { animation: pulse 1s infinite; }
 @keyframes pulse { 50% { color: var(--red); } }
 

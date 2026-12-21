@@ -253,7 +253,8 @@
     </div>
     <div class="auto-opts">
       <label>英語の繰り返し <select id="aRepeat"><option>1</option><option selected>2</option><option>3</option><option>5</option></select> 回</label>
-      <label>間隔 <select id="aGap"><option value="0.5">0.5</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="5">5</option></select> 秒</label>
+      <label class="gap-ctl">繰り返しの間 <input type="range" id="aGap" min="0" max="5" step="0.1" value="1"> <output id="aGapOut">1.0</output> 秒</label>
+      <label class="gap-ctl">カードとカードの間 <input type="range" id="aCardGap" min="0" max="5" step="0.1" value="0.5"> <output id="aCardGapOut">0.5</output> 秒</label>
       <label>速度 <select id="aRate"><option value="0.6">0.6x</option><option value="0.8">0.8x</option><option value="1" selected>1.0x</option><option value="1.2">1.2x</option></select></label>
       <label class="chk"><input type="checkbox" id="aJa" checked> 日本語訳も読む</label>
       <label class="chk"><input type="checkbox" id="aHide"> 訳を後から表示（リスニング練習）</label>

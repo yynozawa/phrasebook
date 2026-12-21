@@ -11,7 +11,7 @@ const INTERVALS = [0, 1, 3, 7, 14, 30, 60, 120]; // 箱ごとの復習間隔（�
 let db = load(STORE_KEY, { decks: [] });
 db.diary ||= [];
 let settings = Object.assign(
-  { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true, cloudOn: false, cloudVoice: '', homeExcluded: [] },
+  { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true, cloudOn: false, cloudVoice: '', homeExcluded: [], autoGap: 1, autoCardGap: 0.5 },
   load(SETTINGS_KEY, {})
 );
 
@@ -35,7 +35,7 @@ function markDeleted(...ids) {
    電波がないときも使え、つながったときに送る。
    ========================================================= */
 const SYNC_KEY = 'phrasebook.sync.v1';
-const SYNCED_PREFS = ['rate', 'volume', 'autoVoice', 'dir', 'shuffle', 'cloudOn', 'cloudVoice', 'homeExcluded']; // 端末ごとの声（voiceEn/Ja）は除く
+const SYNCED_PREFS = ['rate', 'volume', 'autoVoice', 'dir', 'shuffle', 'cloudOn', 'cloudVoice', 'homeExcluded', 'autoGap', 'autoCardGap']; // 端末ごとの声（voiceEn/Ja）は除く
 let sync = Object.assign({ pw: '', version: 0, dirty: false, at: 0 }, load(SYNC_KEY, {}));
 const saveSync = () => localStorage.setItem(SYNC_KEY, JSON.stringify(sync));
 let pushTimer = null, syncing = false, syncState = 'off', syncError = '', pendingRemote = null;
@@ -680,7 +680,6 @@ function renderDeck() {
       <button class="icon say" title="再生">▶</button>
       <div>
         <div class="t-en" contenteditable="plaintext-only" spellcheck="false">${esc(c.en)}</div>
-        <div class="t-ipa" contenteditable="plaintext-only" spellcheck="false" data-ph="発音記号を追加">${esc(c.ipa)}</div>
         <div class="t-ja" contenteditable="plaintext-only" data-ph="訳を追加">${esc(c.ja) || '<span class="hint">（クリックして訳を追加）</span>'}</div>
         ${c.note ? `<div class="hint">${esc(c.note)}</div>` : ''}
         ${c.alts?.length ? `<div class="hint">💬 言い替え ${c.alts.length} 件</div>` : ''}
@@ -695,14 +694,12 @@ function renderDeck() {
     const c = d.cards.find((x) => x.id === row.dataset.id);
     row.querySelector('.say').onclick = () => speak(c.en, 'en');
     const en = row.querySelector('.t-en'), ja = row.querySelector('.t-ja');
-    const ipa = row.querySelector('.t-ipa');
     en.onblur = () => {
       const v = en.textContent.trim();
       if (!v || v === c.en) return;
-      c.en = v; c.ipa = ''; ipa.textContent = ''; save();
-      phraseIpa(v).then((x) => { if (x && c.en === v && !c.ipa) { c.ipa = x; save(); ipa.textContent = x; } });
+      c.en = v; c.ipa = ''; save(); // 発音記号は一覧に出さず、カード学習・自動再生で表示
+      phraseIpa(v).then((x) => { if (x && c.en === v && !c.ipa) { c.ipa = x; save(); } });
     };
-    ipa.onblur = () => { const v = ipa.textContent.trim(); if (v !== (c.ipa || '')) { c.ipa = v; save(); } };
     ja.onfocus = () => { if (!c.ja) ja.textContent = ''; };
     ja.onblur = () => { c.ja = ja.textContent.trim(); save(); if (!c.ja) ja.innerHTML = '<span class="hint">（クリックして訳を追加）</span>'; };
     row.querySelector('.t-split').onclick = () => openTool(c, 'split');
@@ -877,6 +874,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function startAuto(cards) {
   A = { cards, idx: 0, playing: true, token: 0 };
+  syncGapControls();
   $('#autoModal').hidden = false;
   runAuto();
 }
@@ -888,7 +886,8 @@ async function runAuto() {
   while (alive()) {
     const c = A.cards[A.idx];
     const repeat = Number($('#aRepeat').value);
-    const gap = Number($('#aGap').value) * 1000;
+    const gap = settings.autoGap * 1000;
+    const cardGap = settings.autoCardGap * 1000;
     const rate = Number($('#aRate').value);
     const hide = $('#aHide').checked;
 
@@ -897,6 +896,7 @@ async function runAuto() {
     $('#autoFront').textContent = c.en;
     $('#autoIpa').textContent = c.ipa || '';
     $('#autoBack').textContent = hide ? '' : c.ja;
+    prefetchAuto(A.cards[(A.idx + 1) % A.cards.length]);
 
     for (let r = 0; r < repeat && alive(); r++) {
       $('#autoStage').textContent = `🔊 英語 ${r + 1}/${repeat}`;
@@ -904,16 +904,18 @@ async function runAuto() {
       await speak(c.en, 'en', rate);
       $('#autoFront').classList.remove('speaking');
       if (!alive()) return;
-      await sleep(gap);
+      if (r + 1 < repeat) await sleep(gap); // 最後の1回のあとはカード間の待ち時間へ
     }
     if (!alive()) return;
+    const readJa = $('#aJa').checked && c.ja;
+    if (readJa || hide) { await sleep(gap); if (!alive()) return; }
     $('#autoBack').textContent = c.ja;
-    if ($('#aJa').checked && c.ja) {
+    if (readJa) {
       $('#autoStage').textContent = '🔊 日本語';
       await speak(c.ja, 'ja');
       if (!alive()) return;
-      await sleep(gap);
-    } else if (hide) await sleep(gap * 1.5);
+    }
+    await sleep(cardGap);
     if (!alive()) return;
 
     if (A.idx + 1 >= A.cards.length) {
@@ -922,6 +924,21 @@ async function runAuto() {
     } else A.idx++;
   }
 }
+/** 次のカードのネイティブ音声を先に取っておき、カードの切り替わりで待たないようにする */
+function prefetchAuto(c) {
+  if (c && cloudReady()) cloudAudio(c.en).catch(() => {});
+}
+const GAP_CONTROLS = [['#aGap', 'autoGap'], ['#aCardGap', 'autoCardGap']];
+function syncGapControls() {
+  GAP_CONTROLS.forEach(([id, key]) => {
+    $(id).value = settings[key];
+    $(id + 'Out').textContent = Number(settings[key]).toFixed(1);
+  });
+}
+GAP_CONTROLS.forEach(([id, key]) => {
+  $(id).oninput = () => { settings[key] = Number($(id).value); $(id + 'Out').textContent = settings[key].toFixed(1); };
+  $(id).onchange = () => saveSettings();
+});
 function updateAutoButton() { $('#aPlay').textContent = A?.playing ? '⏸ 一時停止' : '▶ 再生'; }
 function autoJump(delta) {
   if (!A) return;
