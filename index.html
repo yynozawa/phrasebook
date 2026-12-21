@@ -92,9 +92,23 @@
   <section id="viewHome">
     <button class="create-bar" id="btnCreate"><span class="plus">＋</span> カードを作成</button>
 
-    <button class="review-all" id="btnReviewAll">
-      <span>🔥 今日の復習（全デッキ）</span><span class="pill" id="dueAll">0 件</span>
-    </button>
+    <div class="multi" id="multiBox">
+      <div class="panel-head">
+        <span class="lbl">まとめて学習するデッキ</span>
+        <span class="row gap-s">
+          <button class="btn ghost sm" id="mAll">すべて選ぶ</button>
+          <button class="btn ghost sm" id="mNone">選択を外す</button>
+        </span>
+      </div>
+      <div id="mPicks" class="deck-picks"></div>
+      <button class="review-all" id="btnReviewAll">
+        <span>🔥 今日の復習 <small id="mScope">（全デッキ）</small></span><span class="pill" id="dueAll">0 件</span>
+      </button>
+      <div class="multi-btns">
+        <button class="mode" id="mPractice"><b>🔄 全カード練習</b><span id="mCount">0 枚</span></button>
+        <button class="mode" id="mAuto"><b>🎧 自動再生</b><span>選んだデッキを聞き流し</span></button>
+      </div>
+    </div>
 
     <h2 class="section-title">デッキ</h2>
     <div id="deckList" class="deck-list"></div>

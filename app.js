@@ -11,7 +11,7 @@ const INTERVALS = [0, 1, 3, 7, 14, 30, 60, 120]; // 箱ごとの復習間隔（�
 let db = load(STORE_KEY, { decks: [] });
 db.diary ||= [];
 let settings = Object.assign(
-  { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true, cloudOn: false, cloudVoice: '' },
+  { voiceEn: '', voiceJa: '', rate: 1, volume: 1, autoVoice: true, dir: 'en', shuffle: true, cloudOn: false, cloudVoice: '', homeExcluded: [] },
   load(SETTINGS_KEY, {})
 );
 
@@ -35,7 +35,7 @@ function markDeleted(...ids) {
    電波がないときも使え、つながったときに送る。
    ========================================================= */
 const SYNC_KEY = 'phrasebook.sync.v1';
-const SYNCED_PREFS = ['rate', 'volume', 'autoVoice', 'dir', 'shuffle', 'cloudOn', 'cloudVoice']; // 端末ごとの声（voiceEn/Ja）は除く
+const SYNCED_PREFS = ['rate', 'volume', 'autoVoice', 'dir', 'shuffle', 'cloudOn', 'cloudVoice', 'homeExcluded']; // 端末ごとの声（voiceEn/Ja）は除く
 let sync = Object.assign({ pw: '', version: 0, dirty: false, at: 0 }, load(SYNC_KEY, {}));
 const saveSync = () => localStorage.setItem(SYNC_KEY, JSON.stringify(sync));
 let pushTimer = null, syncing = false, syncState = 'off', syncError = '', pendingRemote = null;
@@ -514,9 +514,45 @@ function renderHome() {
   }).join('');
   $('#emptyDecks').hidden = db.decks.length > 0;
   $$('.deck').forEach((el) => (el.onclick = () => { currentDeckId = el.dataset.id; show('#viewDeck'); }));
-  const all = db.decks.reduce((n, d) => n + d.cards.filter((c) => isDue(c)).length, 0);
-  $('#dueAll').textContent = all + ' 件';
+  renderMulti();
 }
+
+/* ---------- まとめて学習（全デッキ／選んだデッキ） ----------
+   選んでいないデッキを覚えておくので、新しく作ったデッキは最初から入る */
+const pickedDecks = () => db.decks.filter((d) => !(settings.homeExcluded || []).includes(d.id));
+/** 複数のデッキに同じ英文があるときは1枚にまとめる（練習・自動再生用） */
+function uniqueCards(decks) {
+  const seen = new Set();
+  return decks.flatMap((d) => d.cards).filter((c) => { const k = c.en.trim().toLowerCase(); return !seen.has(k) && seen.add(k); });
+}
+function renderMulti() {
+  $('#multiBox').hidden = !db.decks.length;
+  const ex = new Set(settings.homeExcluded || []);
+  $('#mPicks').innerHTML = db.decks.map((d) =>
+    `<label class="pick"><input type="checkbox" value="${d.id}" ${ex.has(d.id) ? '' : 'checked'}> ${esc(d.name)} <span class="cnt">${d.cards.length}</span></label>`).join('');
+  $$('#mPicks input').forEach((i) => (i.onchange = () => {
+    settings.homeExcluded = $$('#mPicks input').filter((x) => !x.checked).map((x) => x.value);
+    saveSettings(); renderMulti();
+  }));
+  const decks = pickedDecks();
+  const due = decks.reduce((n, d) => n + d.cards.filter((c) => isDue(c)).length, 0);
+  $('#dueAll').textContent = due + ' 件';
+  $('#mScope').textContent = !decks.length ? '（デッキを選んでください）' : decks.length === db.decks.length ? '（全デッキ）' : `（${decks.length} デッキ）`;
+  $('#mCount').textContent = `${uniqueCards(decks).length} 枚`;
+  ['#btnReviewAll', '#mPractice', '#mAuto'].forEach((id) => ($(id).disabled = !decks.length));
+}
+$('#mAll').onclick = () => { settings.homeExcluded = []; saveSettings(); renderMulti(); };
+$('#mNone').onclick = () => { settings.homeExcluded = db.decks.map((d) => d.id); saveSettings(); renderMulti(); };
+$('#mPractice').onclick = () => {
+  const cards = uniqueCards(pickedDecks());
+  if (!cards.length) return toast('選んだデッキにカードがありません');
+  startStudy(ordered(cards), false);
+};
+$('#mAuto').onclick = () => {
+  const cards = uniqueCards(pickedDecks());
+  if (!cards.length) return toast('選んだデッキにカードがありません');
+  startAuto(ordered(cards));
+};
 
 /* ---------- 作成画面（入力した文 = 1枚のカード） ---------- */
 let createTarget = null; // 既存デッキに追加する場合のID
@@ -722,8 +758,8 @@ $('#btnPractice').onclick = () => {
   startStudy(ordered(d.cards), false);
 };
 $('#btnReviewAll').onclick = () => {
-  const due = db.decks.flatMap((d) => d.cards.filter((c) => isDue(c)));
-  if (!due.length) return toast('今日復習するカードはありません 🎉');
+  const due = pickedDecks().flatMap((d) => d.cards.filter((c) => isDue(c)));
+  if (!due.length) return toast('選んだデッキに今日復習するカードはありません 🎉');
   startStudy(ordered(due), true);
 };
 $('#btnAuto').onclick = () => {
