@@ -206,3 +206,5 @@ input[type=range] { width: 100%; accent-color: var(--pri); }
 .row.nowrap { flex-wrap: nowrap; }
 .card-tools { display: flex; gap: 6px; justify-content: center; margin-top: 12px; }
 .icon.tool { border-radius: 8px; width: auto; padding: 0 8px; font-size: 12px; }
+.voice-info { margin-top: 16px; padding: 12px 14px; background: var(--soft); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+.voice-info .hint { margin-top: 6px; line-height: 1.6; }

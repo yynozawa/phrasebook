@@ -42,28 +42,59 @@ function loadVoices() {
   voices = synth.getVoices();
   fillVoiceSelect($('#voiceEn'), (v) => /^en/i.test(v.lang), settings.voiceEn, 'voiceEn');
   fillVoiceSelect($('#voiceJa'), (v) => /^ja/i.test(v.lang), settings.voiceJa, 'voiceJa');
+  updateVoiceInfo();
 }
 function fillVoiceSelect(sel, filter, current, key) {
   const list = voices.filter(filter);
-  // 自然な音声（Online / Google / Natural）を上に
-  list.sort((a, b) => score(b) - score(a));
-  sel.innerHTML = '<option value="">（自動）</option>' +
-    list.map((v) => `<option value="${esc(v.voiceURI)}">${esc(v.name)} — ${esc(v.lang)}</option>`).join('');
+  list.sort((a, b) => score(b) - score(a)); // 自然な声ほど上に
+  sel.innerHTML = '<option value="">（自動：いちばん自然な声）</option>' +
+    list.map((v) => `<option value="${esc(v.voiceURI)}">${qualityMark(v)}${esc(v.name)} — ${esc(v.lang)}</option>`).join('');
   sel.value = current && list.some((v) => v.voiceURI === current) ? current : '';
-  sel.onchange = () => { settings[key] = sel.value; saveSettings(); };
+  sel.onchange = () => { settings[key] = sel.value; saveSettings(); updateVoiceInfo(); };
 }
+
+// macOS / iOS のおもしろ音声・旧式音声（学習には不向き）
+const NOVELTY = /\b(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Fred|Junior|Kathy|Ralph|Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley)\b/i;
+
+/** 声の自然さを点数化（大きいほど自然） */
 function score(v) {
+  const id = `${v.name} ${v.voiceURI}`;
   let s = 0;
-  if (/natural|online|neural/i.test(v.name)) s += 3;
-  if (/google/i.test(v.name)) s += 2;
-  if (/en-US|ja-JP/i.test(v.lang)) s += 1;
+  if (/premium/i.test(id)) s += 10;                        // iPhone / Mac のプレミアム音声
+  if (/natural|neural/i.test(id)) s += 9;                  // Edge の Microsoft Natural 音声
+  if (/enhanced|siri/i.test(id)) s += 7;                   // iPhone / Mac の拡張音声・Siri音声
+  if (/google/i.test(id)) s += 6;                          // Chrome / Android の Google 音声
+  if (/online/i.test(id)) s += 2;
+  if (/compact/i.test(id)) s -= 2;                         // 簡易版の音声
+  if (NOVELTY.test(v.name) || /eloquence|speech\.synthesis\.voice/i.test(v.voiceURI)) s -= 20;
+  if (/^(en-US|ja-JP)$/i.test(v.lang.replace('_', '-'))) s += 1;
   return s;
 }
+const qualityMark = (v) => (score(v) >= 6 ? '★ ' : '');
+
 function pickVoice(lang) {
   const key = lang === 'ja' ? settings.voiceJa : settings.voiceEn;
   if (key) { const v = voices.find((x) => x.voiceURI === key); if (v) return v; }
   const re = lang === 'ja' ? /^ja/i : /^en/i;
   return voices.filter((v) => re.test(v.lang)).sort((a, b) => score(b) - score(a))[0] || null;
+}
+
+/** 設定画面：今使われている声と、高品質な声の入れ方を表示 */
+function updateVoiceInfo() {
+  const box = $('#voiceInfo');
+  if (!box) return;
+  const v = pickVoice('en');
+  const good = v && score(v) >= 6;
+  const ua = navigator.userAgent;
+  const tip = /iPhone|iPad|Macintosh/.test(ua) && 'ontouchend' in document
+    ? '設定 → アクセシビリティ → 読み上げコンテンツ → 声 → 英語 で、「プレミアム」または「拡張」と付いた声（例：Ava、Zoe、Evan）をダウンロードし、このアプリを開き直してください。'
+    : /Android/.test(ua)
+      ? '設定 → 言語と入力（ユーザー補助）→ テキスト読み上げ → Google 音声サービス → 音声データをインストール で、英語（米国）の声をダウンロードしてください。'
+      : /Macintosh/.test(ua)
+        ? 'システム設定 → アクセシビリティ → 読み上げコンテンツ → システムの声 → 声を管理 で「プレミアム」の英語の声を追加するか、Edge / Chrome で開いてください。'
+        : 'Microsoft Edge で開くと「Microsoft ○○ Online (Natural)」という、とても自然な声が使えます。';
+  box.innerHTML = `<div>いま使われている英語の声：<b>${v ? esc(v.name) : '（見つかりません）'}</b> ${good ? '✅ 高品質' : '⚠ 標準品質'}</div>
+    <div class="hint">${good ? '★ の付いた声は自然な高品質音声です。' : 'もっと自然な声にするには：' + tip}</div>`;
 }
 
 /** テキストを読み上げ、読み終わったら resolve する */
