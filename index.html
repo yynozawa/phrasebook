@@ -163,7 +163,10 @@
     <div class="card-panel">
       <div class="panel-head">
         <h2 id="deckTitle"></h2>
-        <button class="btn ghost sm" data-back>← 戻る</button>
+        <div class="row gap-s">
+          <button class="btn ghost sm" id="btnRenameDeck">✎ 名前を変更</button>
+          <button class="btn ghost sm" data-back>← 戻る</button>
+        </div>
       </div>
       <div class="mode-grid">
         <button class="mode primary-mode" id="btnStudy"><b>📖 学習する</b><span>復習期限のカード <em id="deckDue">0</em> 件</span></button>
@@ -208,6 +211,7 @@
       <div class="flash-tools">
         <button class="chip" id="btnSpeak" title="音声 (R)">🔊 [R]</button>
         <button class="chip" id="btnSlow" title="ゆっくり再生">🐢 ゆっくり</button>
+        <button class="chip fav-chip" id="btnFav" title="お気に入り">☆ お気に入り</button>
       </div>
       <div class="kind" id="kind"></div>
       <div class="front" id="front"></div>

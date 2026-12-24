@@ -207,8 +207,6 @@ input[type=checkbox] { accent-color: var(--red); }
 .auto-opts .gap-ctl { display: flex; align-items: center; gap: 8px; flex-basis: 100%; }
 .auto-opts .gap-ctl input[type=range] { flex: 1; width: auto; }
 .auto-opts .gap-ctl output { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
-.speaking { animation: pulse 1s infinite; }
-@keyframes pulse { 50% { color: var(--red); } }
 
 .toast { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 12px 22px; border-radius: 0; font-size: 13px; letter-spacing: .06em; z-index: 100; border-left: 4px solid var(--red); }
 input[type=range] { width: 100%; accent-color: var(--red); }
@@ -367,3 +365,8 @@ textarea.fix-input:focus { border-left: 3px solid var(--red); }
 .review-all:disabled:hover { background: var(--ink); }
 .multi-btns { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); border-top: 0; }
 .multi-btns .mode:first-child { border-left: 0; }
+.icon.fav { border-color: transparent; background: transparent; color: var(--muted); font-size: 16px; }
+.icon.fav:hover { background: transparent; color: var(--red); }
+.icon.fav.on { color: var(--red); }
+.fav-chip.on { color: var(--red); border-color: var(--red); }
+.fav-deck h3 { color: var(--red); }

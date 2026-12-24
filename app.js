@@ -499,12 +499,21 @@ function show(view) {
 $$('#mainTabs button').forEach((b) => (b.onclick = () => show(b.dataset.tab === 'diary' ? '#viewDiary' : '#viewHome')));
 $$('[data-back]').forEach((b) => (b.onclick = () => show(currentDeckId && b.closest('#viewCreate') && createTarget ? '#viewDeck' : '#viewHome')));
 
-const getDeck = (id) => db.decks.find((d) => d.id === id);
+const FAV = '__fav';
+/** お気に入り：全デッキの ★ を付けたカードを集めた「仮のデッキ」 */
+const favDeck = () => ({ id: FAV, name: '★ お気に入り', virtual: true, cards: db.decks.flatMap((d) => d.cards.filter((c) => c.fav)) });
+const getDeck = (id) => (id === FAV ? favDeck() : db.decks.find((d) => d.id === id));
 const isDue = (c, now = Date.now()) => !c.due || c.due <= now;
 
 function renderHome() {
   const list = $('#deckList');
-  list.innerHTML = db.decks.map((d) => {
+  const fav = favDeck();
+  const favDue = fav.cards.filter((c) => isDue(c)).length;
+  const favRow = db.decks.length ? `<div class="deck fav-deck" data-id="${FAV}">
+      <div><h3>${esc(fav.name)}${fav.cards.length ? (favDue ? `<span class="badge">復習 ${favDue}</span>` : '<span class="badge ok">完了</span>') : ''}</h3>
+      <div class="meta">${fav.cards.length ? `全 ${fav.cards.length} 枚（全デッキから）` : 'カードの ☆ を押すとここに集まります'}</div></div>
+      <span class="go">開く ›</span></div>` : '';
+  list.innerHTML = favRow + db.decks.map((d) => {
     const due = d.cards.filter((c) => isDue(c)).length;
     const learned = d.cards.filter((c) => (c.box || 0) >= 3).length;
     return `<div class="deck" data-id="${d.id}">
@@ -669,7 +678,9 @@ $('#btnSaveDeck').onclick = () => {
 function renderDeck() {
   const d = getDeck(currentDeckId);
   if (!d) return show('#viewHome');
-  $('#deckTitle').textContent = '📚 ' + d.name;
+  $('#deckTitle').textContent = (d.virtual ? '' : '📚 ') + d.name;
+  ['#btnRenameDeck', '#btnAddMore', '#btnDeleteDeck'].forEach((id) => ($(id).hidden = !!d.virtual));
+  const home = (c) => db.decks.find((x) => x.cards.includes(c));
   $('#deckDue').textContent = d.cards.filter((c) => isDue(c)).length;
   $('#cardCount').textContent = `${d.cards.length} 枚`;
   $('#btnFillIpa').hidden = !d.cards.some((c) => !c.ipa);
@@ -682,13 +693,15 @@ function renderDeck() {
         <div class="t-en" contenteditable="plaintext-only" spellcheck="false">${esc(c.en)}</div>
         <div class="t-ja" contenteditable="plaintext-only" data-ph="訳を追加">${esc(c.ja) || '<span class="hint">（クリックして訳を追加）</span>'}</div>
         ${c.note ? `<div class="hint">${esc(c.note)}</div>` : ''}
+        ${d.virtual ? `<div class="hint">📚 ${esc(home(c)?.name)}</div>` : ''}
         ${c.alts?.length ? `<div class="hint">💬 言い替え ${c.alts.length} 件</div>` : ''}
       </div>
       <div class="row gap-s"><span class="lv">${levelLabel(c)}</span>
+        <button class="icon fav ${c.fav ? 'on' : ''}" title="お気に入り">${c.fav ? '★' : '☆'}</button>
         <button class="icon tool t-split" title="フレーズを分ける">✂</button>
         <button class="icon tool t-alts" title="言い替え">💬</button>
-        <button class="icon del" title="削除">🗑</button></div>
-    </div>`).join('') || '<p class="empty">カードがありません</p>';
+        ${d.virtual ? '' : '<button class="icon del" title="削除">🗑</button>'}</div>
+    </div>`).join('') || `<p class="empty">${d.virtual ? 'お気に入りのカードはまだありません。各カードの ☆ を押すと登録できます。' : 'カードがありません'}</p>`;
 
   $$('.crow').forEach((row) => {
     const c = d.cards.find((x) => x.id === row.dataset.id);
@@ -704,7 +717,8 @@ function renderDeck() {
     ja.onblur = () => { c.ja = ja.textContent.trim(); save(); if (!c.ja) ja.innerHTML = '<span class="hint">（クリックして訳を追加）</span>'; };
     row.querySelector('.t-split').onclick = () => openTool(c, 'split');
     row.querySelector('.t-alts').onclick = () => openTool(c, 'alts');
-    row.querySelector('.del').onclick = () => {
+    row.querySelector('.fav').onclick = () => { toggleFav(c); renderDeck(); };
+    if (!d.virtual) row.querySelector('.del').onclick = () => {
       if (!confirm('このカードを削除しますか？')) return;
       markDeleted(c.id); d.cards = d.cards.filter((x) => x !== c); save(); renderDeck();
     };
@@ -718,6 +732,23 @@ function levelLabel(c) {
 $$('#direction button').forEach((b) => (b.onclick = () => { settings.dir = b.dataset.dir; saveSettings(); renderDeck(); }));
 $('#optShuffle').onchange = (e) => { settings.shuffle = e.target.checked; saveSettings(); };
 $('#btnAddMore').onclick = () => openCreate(currentDeckId);
+function toggleFav(c) {
+  c.fav = !c.fav;
+  if (!c.fav) delete c.fav;
+  save();
+  toast(c.fav ? '★ お気に入りに登録しました' : 'お気に入りから外しました');
+}
+$('#btnRenameDeck').onclick = () => {
+  const d = getDeck(currentDeckId);
+  if (!d || d.virtual) return;
+  const name = prompt('新しいデッキ名', d.name);
+  if (name == null) return;
+  const v = name.trim();
+  if (!v) return toast('デッキ名を入れてください');
+  if (v === d.name) return;
+  d.name = v; save(); renderDeck();
+  toast('デッキ名を変更しました');
+};
 $('#btnFillIpa').onclick = async () => {
   const d = getDeck(currentDeckId);
   const todo = d.cards.filter((c) => !c.ipa);
@@ -732,7 +763,7 @@ $('#btnFillIpa').onclick = async () => {
   save();
   btn.disabled = false; btn.textContent = '🔤 発音記号を取得';
   toast(`${n} 枚に発音記号を付けました` + (n < todo.length ? `（${todo.length - n} 枚は見つからず）` : ''));
-  if (getDeck(currentDeckId) === d && !$('#viewDeck').hidden) renderDeck();
+  if (currentDeckId === d.id && !$('#viewDeck').hidden) renderDeck();
 };
 $('#btnDeleteDeck').onclick = () => {
   const d = getDeck(currentDeckId);
@@ -791,6 +822,7 @@ function showCard() {
   $('#frontIpa').textContent = en ? c.ipa || '' : '';
   $('#answerIpa').textContent = en ? '' : c.ipa || '';
   $('#note').textContent = c.note || '';
+  updateFavChip();
   $('.card-tools').hidden = false;
   $('#back').hidden = true;
   $('#flashHint').hidden = false;
@@ -843,6 +875,7 @@ function finishStudy() {
   $('#btnsGrade').hidden = true;
   $('#remain').textContent = '完了';
   $('.card-tools').hidden = true;
+  $('#btnFav').hidden = true;
   S.finished = true;
 }
 function closeStudy() {
@@ -864,6 +897,14 @@ $$('#btnsGrade .g').forEach((b) => (b.onclick = () => grade(Number(b.dataset.g))
 $('#btnSpeak').onclick = () => S && cur() && speak(cur().en, 'en');
 $('#btnSlow').onclick = () => S && cur() && speak(cur().en, 'en', 0.7);
 $('#closeStudy').onclick = closeStudy;
+function updateFavChip() {
+  const b = $('#btnFav'), c = S && cur();
+  b.hidden = !c;
+  if (!c) return;
+  b.textContent = c.fav ? '★ お気に入り' : '☆ お気に入り';
+  b.classList.toggle('on', !!c.fav);
+}
+$('#btnFav').onclick = (e) => { e.stopPropagation(); if (S && cur()) { toggleFav(cur()); updateFavChip(); } };
 $('#toggleAutoVoice').onclick = () => { settings.autoVoice = !settings.autoVoice; saveSettings(); updateAutoVoiceChip(); };
 
 /* =========================================================
@@ -900,9 +941,7 @@ async function runAuto() {
 
     for (let r = 0; r < repeat && alive(); r++) {
       $('#autoStage').textContent = `🔊 英語 ${r + 1}/${repeat}`;
-      $('#autoFront').classList.add('speaking');
       await speak(c.en, 'en', rate);
-      $('#autoFront').classList.remove('speaking');
       if (!alive()) return;
       if (r + 1 < repeat) await sleep(gap); // 最後の1回のあとはカード間の待ち時間へ
     }
